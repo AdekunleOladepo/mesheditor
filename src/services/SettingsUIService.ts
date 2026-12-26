@@ -55,6 +55,8 @@ export interface MeshEditorSettings {
   sceneBackgroundMode: SceneBackgroundMode;
   clearColor: string;
   clearColorSecondary: string;
+  highPolyHighlightThreshold: number;
+  idleRenderThrottling: boolean;
 }
 
 export const DEFAULT_MESH_EDITOR_SETTINGS: MeshEditorSettings = {
@@ -78,6 +80,8 @@ export const DEFAULT_MESH_EDITOR_SETTINGS: MeshEditorSettings = {
   sceneBackgroundMode: 'solid',
   clearColor: '#141820',
   clearColorSecondary: '#263248',
+  highPolyHighlightThreshold: 200000,
+  idleRenderThrottling: false,
 };
 
 export class SettingsUIService {
@@ -292,6 +296,16 @@ export class SettingsUIService {
         decimals: 0,
         apply: (val: number) => this.app.service.setRotateSnap(val),
       },
+      {
+        key: 'highPolyHighlightThreshold' as const,
+        rangeId: 'settingHighPolyThresholdRange',
+        numId: 'settingHighPolyThresholdNum',
+        min: 10000,
+        max: 2000000,
+        unit: 'Tris',
+        decimals: 0,
+        apply: (val: number) => this.app.service.setHighPolyHighlightThreshold(val),
+      },
     ];
   }
 
@@ -405,6 +419,9 @@ export class SettingsUIService {
       if (typeof parsed.gridFillTransparent === 'boolean') {
         this.app.service.setGridFillTransparent(parsed.gridFillTransparent);
       }
+      if (typeof parsed.idleRenderThrottling === 'boolean') {
+        this.app.service.setIdleRenderThrottling(parsed.idleRenderThrottling);
+      }
       if (
         parsed.sceneBackgroundMode === 'solid' ||
         parsed.sceneBackgroundMode === 'linear' ||
@@ -490,6 +507,8 @@ export class SettingsUIService {
         sceneBackgroundMode: this.app.service.sceneParams.sceneBackgroundMode,
         clearColor: this.app.service.sceneParams.clearColor,
         clearColorSecondary: this.app.service.sceneParams.clearColorSecondary,
+        highPolyHighlightThreshold: this.app.service.sceneParams.highPolyHighlightThreshold,
+        idleRenderThrottling: !!this.app.service.sceneParams.idleRenderThrottling,
       };
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(payload));
     } catch (err) {
@@ -508,6 +527,11 @@ export class SettingsUIService {
       gridFillTransparentToggle.checked = !!this.app.service.sceneParams.gridFillTransparent;
     }
     this.syncGridFillTransparencyState();
+
+    const idleRenderToggle = this.app.getElement<HTMLInputElement>('settingIdleRenderThrottling');
+    if (idleRenderToggle) {
+      idleRenderToggle.checked = !!this.app.service.sceneParams.idleRenderThrottling;
+    }
 
     const sceneBgModeSelect = this.app.getElement<HTMLSelectElement>('settingSceneBgMode');
     if (sceneBgModeSelect) {
@@ -586,6 +610,8 @@ export class SettingsUIService {
     this.app.service.setCameraSpeed(DEFAULT_MESH_EDITOR_SETTINGS.cameraSpeed);
     this.app.service.setTranslateSnap(DEFAULT_MESH_EDITOR_SETTINGS.translateSnap);
     this.app.service.setRotateSnap(DEFAULT_MESH_EDITOR_SETTINGS.rotateSnap);
+    this.app.service.setHighPolyHighlightThreshold(DEFAULT_MESH_EDITOR_SETTINGS.highPolyHighlightThreshold);
+    this.app.service.setIdleRenderThrottling(DEFAULT_MESH_EDITOR_SETTINGS.idleRenderThrottling);
     for (const binding of this.getColorSettingBindings()) {
       binding.apply(DEFAULT_MESH_EDITOR_SETTINGS[binding.key]);
     }
@@ -869,6 +895,17 @@ export class SettingsUIService {
       sceneBgModeSelect.value = this.app.service.sceneParams.sceneBackgroundMode;
     }
     this.syncSceneBgModeState();
+        this.saveSettingsToStorage();
+      });
+    }
+
+    const idleRenderToggle = this.app.getElement<HTMLInputElement>('settingIdleRenderThrottling');
+    if (idleRenderToggle) {
+      if (typeof HTMLInputElement !== 'undefined' && !('switch' in HTMLInputElement.prototype)) {
+        idleRenderToggle.setAttribute('role', 'switch');
+      }
+      idleRenderToggle.addEventListener('change', () => {
+        this.app.service.setIdleRenderThrottling(idleRenderToggle.checked);
         this.saveSettingsToStorage();
       });
     }

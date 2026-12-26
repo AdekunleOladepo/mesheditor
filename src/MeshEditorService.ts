@@ -42,6 +42,8 @@ import {
   VertexData,
 } from '@babylonjs/core';
 import '@babylonjs/loaders';
+import '@babylonjs/core/Rendering/boundingBoxRenderer';
+import '@babylonjs/core/Culling/Octrees/octreeSceneComponent';
 import {
   applyFacetUVProjection,
   captureMeshSurfaceSnapshot,
@@ -471,7 +473,14 @@ export class MeshEditorService {
     vertexColor: '#00d9ff',
     vertexSelectionColor: '#ffa61a',
     voxelToolColor: '#ffd91a',
+    highPolyHighlightThreshold: 200000,
+    idleRenderThrottling: false,
   };
+  private boundingBoxHighlightedMeshes: Set<Mesh> = new Set();
+  private cachedTotalScenePolys: number = 0;
+  private lastRenderActivityTime: number = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  private lastIdleRenderTime: number = 0;
+  private renderActivityCleanupFns: Array<() => void> = [];
   public isSnapModifierActive: boolean = false;
   public isSceneInteractionLocked: boolean = false;
   public gizmoMode: 'translate' | 'rotate' | 'scale' | 'bounds' = 'translate';
@@ -612,9 +621,12 @@ export class MeshEditorService {
 
     this.scene = new Scene(this.engine);
     this.scene.clearColor = Color4.FromHexString(this.sceneParams.clearColor + 'ff');
-    // Avoid per-pointermove ray-picking overhead on dense/skinned scenes during orbiting;
-    // interactive hover tools (facet/vertex/sculpt/paint) perform targeted picks explicitly.
+    // Avoid per-pointermove/down/up CPU ray-picking overhead on dense/skinned scenes during orbiting;
+    // normal click selection performs fast ray-AABB + GPU/octree picking on pointerup,
+    // while interactive brush/placement tools re-enable down/up picking dynamically when active.
     this.scene.skipPointerMovePicking = true;
+    this.scene.skipPointerDownPicking = true;
+    this.scene.skipPointerUpPicking = true;
 
     this.camera = new UniversalCamera('editorCamera', new Vector3(0, 2.5, 6), this.scene);
     this.camera.setTarget(new Vector3(0, 1, 0));
@@ -763,10 +775,47 @@ export class MeshEditorService {
         console.warn('CSG2 WebAssembly initialization deferred:', err);
       });
 
+    // Track user/camera activity for optional idle render throttling
+    const onRenderActivity = () => this.markRenderDirty();
+    if (this.canvas) {
+      for (const evtName of ['pointerdown', 'pointermove', 'pointerup', 'wheel'] as const) {
+        this.canvas.addEventListener(evtName, onRenderActivity, { passive: true });
+        this.renderActivityCleanupFns.push(() => this.canvas?.removeEventListener(evtName, onRenderActivity));
+      }
+    }
+    if (typeof window !== 'undefined') {
+      for (const evtName of ['keydown', 'keyup', 'resize'] as const) {
+        window.addEventListener(evtName, onRenderActivity, { passive: true });
+        this.renderActivityCleanupFns.push(() => window.removeEventListener(evtName, onRenderActivity));
+      }
+    }
+    const camViewObs = this.camera.onViewMatrixChangedObservable.add(onRenderActivity);
+    if (camViewObs) {
+      this.renderActivityCleanupFns.push(() => {
+        this.camera?.onViewMatrixChangedObservable?.remove(camViewObs);
+      });
+    }
+
     // Render Loop
     this.engine.runRenderLoop(() => {
+      this.syncPointerPickingFlags();
       this.updateLiveAnimationProgress();
       this.updateViewportRotation();
+
+      if (this.sceneParams.idleRenderThrottling) {
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        const isActive =
+          this.isAnimPlaying ||
+          this.viewportRotationActive ||
+          this.isAnyGizmoDragging() ||
+          this.isMarqueeActive ||
+          now - this.lastRenderActivityTime < 1500;
+        if (!isActive && now - this.lastIdleRenderTime < 500) {
+          return;
+        }
+        this.lastIdleRenderTime = now;
+      }
+
       this.scene.render();
     });
 
@@ -856,6 +905,11 @@ export class MeshEditorService {
   public dispose(): void {
     this.viewportRotationActive = false;
     this.viewportRotationLastTime = null;
+    this.clearSelectionBoundingBoxes();
+    for (const cleanup of this.renderActivityCleanupFns) {
+      cleanup();
+    }
+    this.renderActivityCleanupFns = [];
     this.disposeViewportShadingResources();
     if (this.resizeHandler) {
       window.removeEventListener('resize', this.resizeHandler);
@@ -1164,7 +1218,10 @@ export class MeshEditorService {
         }
         const isLeftButton = evt ? evt.button === 0 : true;
         const pick = pointerInfo.pickInfo;
-        const isGizmoHit = this.isGizmoMesh(pick?.pickedMesh);
+        const isGizmoHit =
+          this.isAnyGizmoDragging() ||
+          this.isGizmoMesh(pick?.pickedMesh) ||
+          (!pick && this.isPointerOverGizmo(this.scene.pointerX, this.scene.pointerY));
 
         if (isTouch && evt) {
           const pid = typeof evt.pointerId === 'number' ? evt.pointerId : 0;
@@ -1407,33 +1464,14 @@ export class MeshEditorService {
         if (!isTouch && dist > 6) return; // Camera orbit or drag, ignore click
 
         const pick = pointerInfo.pickInfo;
-
-        if (pick && pick.hit && pick.pickedMesh) {
-          const mesh = pick.pickedMesh as Mesh;
-          if (this.isGizmoMesh(mesh)) {
-            return;
-          }
-          if (this.isEditorHelper(mesh) || mesh === this.gridMesh) {
-            if (!isAdditive) {
-              this.selectNodes([]);
-            }
-            return;
-          }
-
-          let targetNode: TransformNode = mesh;
-          if (mesh.parent && this.isGroupNode(mesh.parent)) {
-            targetNode = mesh.parent as TransformNode;
-          }
-
-          if (isAdditive) {
-            this.toggleNodeSelection(targetNode);
-          } else {
-            this.selectNodes([targetNode], false, pick.subMeshId);
-          }
+        if (pick) {
+          this.applyPickedMeshSelection(
+            pick.hit ? (pick.pickedMesh as Mesh | null) : null,
+            isAdditive,
+            pick.subMeshId
+          );
         } else {
-          if (!isAdditive) {
-            this.selectNodes([]);
-          }
+          this.performFastSelectionPick(this.scene.pointerX, this.scene.pointerY, isAdditive);
         }
       }
     });
@@ -1899,27 +1937,333 @@ export class MeshEditorService {
     return Color3.FromHexString(this.normalizeHexColor(this.sceneParams.voxelToolColor, '#ffd91a'));
   }
 
+  private clearSelectionBoundingBoxes(): void {
+    for (const mesh of this.boundingBoxHighlightedMeshes) {
+      if (mesh && !mesh.isDisposed()) {
+        mesh.showBoundingBox = false;
+      }
+    }
+    this.boundingBoxHighlightedMeshes.clear();
+  }
+
+  public isUsingBoundingBoxHighlight(mesh: Mesh): boolean {
+    return this.boundingBoxHighlightedMeshes.has(mesh);
+  }
+
+  public markRenderDirty(): void {
+    this.lastRenderActivityTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  }
+
+  private isInteractivePointerPickToolActive(): boolean {
+    return Boolean(
+      this.isPlaceModeActive ||
+        this.facetEditorActive ||
+        this.voxelPainter?.isActive ||
+        this.pathExtrusion?.isActive ||
+        this.decalController?.isActive ||
+        this.textMeshController?.isSurfacePlacementActive ||
+        this.isSculptModeActive() ||
+        this.isWeightPaintModeActive() ||
+        this.isTexturePaintModeActive() ||
+        this.miniCadController?.isActive ||
+        (this.uvUnwrapController as any)?.isActive
+    );
+  }
+
+  public syncPointerPickingFlags(): void {
+    if (!this.scene) return;
+    const needsAutoPick = this.isInteractivePointerPickToolActive();
+    this.scene.skipPointerDownPicking = !needsAutoPick;
+    this.scene.skipPointerUpPicking = !needsAutoPick;
+  }
+
+  private isPointerOverGizmo(px: number, py: number): boolean {
+    const utilScene = this.gizmoManager?.utilityLayer?.utilityLayerScene;
+    if (!utilScene || utilScene.meshes.length === 0) return false;
+    try {
+      const gizmoPick = utilScene.pick(px, py);
+      return Boolean(gizmoPick?.hit && gizmoPick.pickedMesh);
+    } catch {
+      return false;
+    }
+  }
+
+  private getTotalSceneTriangles(): number {
+    if (this.cachedTotalScenePolys > 0) {
+      return this.cachedTotalScenePolys;
+    }
+    let total = 0;
+    const meshes = this.importedMeshes.length > 0 ? this.importedMeshes : this.scene.meshes;
+    for (let i = 0; i < meshes.length; i++) {
+      const m = meshes[i];
+      if (!m || m.isDisposed() || this.isEditorHelper(m) || isGaussianSplatMesh(m)) continue;
+      total += Math.floor((m.getTotalIndices ? m.getTotalIndices() : 0) / 3);
+    }
+    return total;
+  }
+
+  private ensureSubmeshOctree(mesh: Mesh): void {
+    if (!mesh || mesh.isDisposed()) return;
+    const triCount = Math.floor((mesh.getTotalIndices ? mesh.getTotalIndices() : 0) / 3);
+    if (triCount < 20000) return;
+    const vertCount = mesh.getTotalVertices ? mesh.getTotalVertices() : 0;
+    const meta = (mesh.metadata = mesh.metadata || {});
+    if (meta.__submeshOctreeVertCount === vertCount && (mesh as any)._submeshesOctree) {
+      return;
+    }
+    try {
+      mesh.createOrUpdateSubmeshesOctree(32, 2);
+      meta.__submeshOctreeVertCount = vertCount;
+    } catch {
+      // Non-fatal: continue without octree
+    }
+  }
+
+  private rayIntersectsWorldAABB(
+    ox: number,
+    oy: number,
+    oz: number,
+    dx: number,
+    dy: number,
+    dz: number,
+    min: Vector3,
+    max: Vector3
+  ): number | null {
+    let tmin = -Infinity;
+    let tmax = Infinity;
+
+    if (Math.abs(dx) < 1e-12) {
+      if (ox < min.x || ox > max.x) return null;
+    } else {
+      const invD = 1 / dx;
+      let t1 = (min.x - ox) * invD;
+      let t2 = (max.x - ox) * invD;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      if (t1 > tmin) tmin = t1;
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) return null;
+    }
+
+    if (Math.abs(dy) < 1e-12) {
+      if (oy < min.y || oy > max.y) return null;
+    } else {
+      const invD = 1 / dy;
+      let t1 = (min.y - oy) * invD;
+      let t2 = (max.y - oy) * invD;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      if (t1 > tmin) tmin = t1;
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) return null;
+    }
+
+    if (Math.abs(dz) < 1e-12) {
+      if (oz < min.z || oz > max.z) return null;
+    } else {
+      const invD = 1 / dz;
+      let t1 = (min.z - oz) * invD;
+      let t2 = (max.z - oz) * invD;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      if (t1 > tmin) tmin = t1;
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) return null;
+    }
+
+    if (tmax < 0) return null;
+    return tmin >= 0 ? tmin : 0;
+  }
+
+  private applyPickedMeshSelection(
+    mesh: Mesh | null | undefined,
+    isAdditive: boolean,
+    subMeshId?: number | null
+  ): void {
+    if (mesh && !mesh.isDisposed()) {
+      if (this.isGizmoMesh(mesh)) {
+        return;
+      }
+      if (this.isEditorHelper(mesh) || mesh === this.gridMesh) {
+        if (!isAdditive) {
+          this.selectNodes([]);
+        }
+        return;
+      }
+
+      let targetNode: TransformNode = mesh;
+      if (mesh.parent && this.isGroupNode(mesh.parent)) {
+        targetNode = mesh.parent as TransformNode;
+      }
+
+      if (isAdditive) {
+        this.toggleNodeSelection(targetNode);
+      } else {
+        this.selectNodes([targetNode], false, subMeshId);
+      }
+    } else {
+      if (!isAdditive) {
+        this.selectNodes([]);
+      }
+    }
+  }
+
+  private performFastSelectionPick(px: number, py: number, isAdditive: boolean): void {
+    if (!this.scene || !this.camera) return;
+    if (this.isPointerOverGizmo(px, py)) return;
+
+    const ray = this.scene.createPickingRay(px, py, Matrix.Identity(), this.camera);
+    const ox = ray.origin.x;
+    const oy = ray.origin.y;
+    const oz = ray.origin.z;
+    const dx = ray.direction.x;
+    const dy = ray.direction.y;
+    const dz = ray.direction.z;
+
+    const candidates: Array<{ mesh: AbstractMesh; tNear: number }> = [];
+
+    for (let i = 0; i < this.scene.meshes.length; i++) {
+      const m = this.scene.meshes[i];
+      if (
+        !m ||
+        m.isDisposed() ||
+        !m.isPickable ||
+        !m.isVisible ||
+        !m.isEnabled() ||
+        m === this.gridMesh ||
+        this.isEditorHelper(m)
+      ) {
+        continue;
+      }
+      const bb = m.getBoundingInfo?.()?.boundingBox;
+      if (!bb) continue;
+      const tNear = this.rayIntersectsWorldAABB(
+        ox,
+        oy,
+        oz,
+        dx,
+        dy,
+        dz,
+        bb.minimumWorld,
+        bb.maximumWorld
+      );
+      if (tNear === null) continue;
+      candidates.push({ mesh: m, tNear });
+    }
+
+    if (candidates.length === 0) {
+      if (!isAdditive) {
+        this.selectNodes([]);
+      }
+      return;
+    }
+
+    // Sort front-to-back by ray-AABB entry distance so we can early-out as soon as a closer triangle hit is found
+    candidates.sort((a, b) => a.tNear - b.tNear);
+
+    let bestMesh: Mesh | null = null;
+    let bestSubMeshId: number | null = null;
+    let bestDistance = Infinity;
+
+    for (let i = 0; i < candidates.length; i++) {
+      const candidate = candidates[i];
+      if (candidate.tNear >= bestDistance) {
+        break;
+      }
+      if (candidate.mesh instanceof Mesh) {
+        this.ensureSubmeshOctree(candidate.mesh);
+      }
+      const pick = this.scene.pick(
+        px,
+        py,
+        (m) => m === candidate.mesh,
+        false,
+        this.camera
+      );
+      if (pick?.hit && pick.pickedMesh && pick.distance < bestDistance) {
+        bestDistance = pick.distance;
+        bestMesh = pick.pickedMesh as Mesh;
+        bestSubMeshId = pick.subMeshId ?? null;
+      }
+    }
+
+    this.applyPickedMeshSelection(bestMesh, isAdditive, bestSubMeshId);
+  }
+
   private applySelectionHighlights(): void {
     this.highlightLayer.removeAllMeshes();
-    if (this.isWeightPaintModeActive()) return;
+    this.clearSelectionBoundingBoxes();
+    this.markRenderDirty();
+    if (this.isWeightPaintModeActive()) {
+      this.highlightLayer.isEnabled = false;
+      return;
+    }
     const meshColor = this.getMeshSelectionColor3();
     const childColor = new Color3(
       Math.min(1, meshColor.r + 0.2),
       Math.min(1, meshColor.g + 0.2),
       Math.min(1, meshColor.b + 0.2)
     );
+
+    const targets: Array<{ mesh: Mesh; color: Color3; tris: number }> = [];
+    const seen = new Set<Mesh>();
+    let totalSelectedTris = 0;
+
     for (const node of this.selectedNodes) {
       if (node.isDisposed()) continue;
       if (node instanceof Mesh) {
-        if (!this.isEditorHelper(node) && !isGaussianSplatMesh(node)) {
-          this.highlightLayer.addMesh(node, meshColor);
+        if (!this.isEditorHelper(node) && !isGaussianSplatMesh(node) && !seen.has(node)) {
+          seen.add(node);
+          const tris = Math.floor((node.getTotalIndices ? node.getTotalIndices() : 0) / 3);
+          totalSelectedTris += tris;
+          targets.push({ mesh: node, color: meshColor, tris });
         }
       } else if (node instanceof TransformNode) {
         for (const child of node.getChildMeshes()) {
-          if (!this.isEditorHelper(child) && child instanceof Mesh && !isGaussianSplatMesh(child)) {
-            this.highlightLayer.addMesh(child, childColor);
+          if (!this.isEditorHelper(child) && child instanceof Mesh && !isGaussianSplatMesh(child) && !seen.has(child)) {
+            seen.add(child);
+            const tris = Math.floor((child.getTotalIndices ? child.getTotalIndices() : 0) / 3);
+            totalSelectedTris += tris;
+            targets.push({ mesh: child, color: childColor, tris });
           }
         }
+      }
+    }
+
+    const threshold = Math.max(0, this.sceneParams.highPolyHighlightThreshold || 0);
+    const totalSceneTris = this.getTotalSceneTriangles();
+    const useBoundingBoxForAll =
+      threshold > 0 && (totalSceneTris >= threshold || totalSelectedTris >= threshold);
+
+    // Disable HighlightLayer completely in high-poly scenes so Babylon skips the full-scene glow RTT pass
+    this.highlightLayer.isEnabled = !useBoundingBoxForAll && targets.length > 0;
+
+    let bbRendererConfigured = false;
+    for (const item of targets) {
+      const useBoundingBox = useBoundingBoxForAll || (threshold > 0 && item.tris >= threshold);
+      if (useBoundingBox) {
+        if (!bbRendererConfigured) {
+          const bbRenderer = this.scene.getBoundingBoxRenderer?.();
+          if (bbRenderer) {
+            bbRenderer.frontColor = meshColor;
+            bbRenderer.backColor = meshColor.scale(0.65);
+            bbRenderer.showBackLines = true;
+          }
+          bbRendererConfigured = true;
+        }
+        item.mesh.showBoundingBox = true;
+        this.boundingBoxHighlightedMeshes.add(item.mesh);
+      } else {
+        this.highlightLayer.addMesh(item.mesh, item.color);
       }
     }
   }
@@ -1952,6 +2296,7 @@ export class MeshEditorService {
     if (!preserveSelection) {
       this.clearSelectionProxy();
       this.highlightLayer.removeAllMeshes();
+      this.clearSelectionBoundingBoxes();
       this.selectedNodes = [];
     }
 
@@ -11939,6 +12284,17 @@ export class MeshEditorService {
     this.voxelPainter?.refreshHighlightColor();
   }
 
+  public setHighPolyHighlightThreshold(tris: number): void {
+    const clamped = Math.max(0, Math.min(10000000, Math.round(Number.isFinite(tris) ? tris : 200000)));
+    this.sceneParams.highPolyHighlightThreshold = clamped;
+    this.applySelectionHighlights();
+  }
+
+  public setIdleRenderThrottling(enabled: boolean): void {
+    this.sceneParams.idleRenderThrottling = Boolean(enabled);
+    this.markRenderDirty();
+  }
+
   public setSnapModifierActive(active: boolean): void {
     if (this.isSnapModifierActive === active) return;
     this.isSnapModifierActive = active;
@@ -12021,6 +12377,7 @@ export class MeshEditorService {
       if (isGaussianSplatMesh(m)) continue;
       totalPolys += Math.floor((m.getTotalIndices ? m.getTotalIndices() : 0) / 3);
     }
+    this.cachedTotalScenePolys = totalPolys;
     this.events.onStatsUpdated?.(count, totalPolys);
   }
 

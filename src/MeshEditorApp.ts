@@ -378,6 +378,7 @@ export class MeshEditorApp {
         options.events?.onSelectionChanged?.(nodes, activeMesh, subMeshId);
       },
       onSceneModified: () => {
+        this.service.markRenderDirty();
         this.updateOutliner();
         if (!this.isDraggingGuiSlider) {
           this.updateSceneGUI();
