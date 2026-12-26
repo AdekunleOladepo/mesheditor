@@ -791,7 +791,7 @@ export class AssetPackEditorTool extends AbstractEditorTool {
         const pausedTag = state.isPaused ? ' · PAUSED' : '';
         statusLine.textContent = `Done: ${done}/${total} · Active workers: ${state.activeWorkers}${failed > 0 ? ` · Failed: ${failed}` : ''}${pausedTag}`;
       } else if (total === 0) {
-        statusLine.textContent = 'Plan an asset pack in Tab 1 or add manual slots below.';
+        statusLine.textContent = 'Plan an asset pack in Tab 1 or add manual slots above.';
       } else {
         statusLine.textContent = `${total} slot(s) planned · ${done} in scene${failed > 0 ? ` · ${failed} failed (click Re-Roll to retry)` : ''}`;
       }

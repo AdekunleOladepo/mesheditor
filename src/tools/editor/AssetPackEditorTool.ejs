@@ -156,6 +156,23 @@
         </div>
       </details>
 
+      <!-- Hidden file input reused for per-slot reference image uploads -->
+      <input type="file" id="assetPackSlotImgInput" accept="image/*" multiple style="display: none;" />
+
+      <!-- Scrollable Slot Queue -->
+      <div id="assetPackSlotList" class="asset-pack-slot-list"></div>
+
+      <div class="tool-row asset-pack-action-row" style="margin-top: 2px;">
+        <button type="button" id="btnAssetPackAddSlot" class="tool-btn asset-pack-secondary-btn asset-pack-flex-btn">
+          <i class="app-icon" data-lucide="plus"></i>
+          <span>Add Asset Slot</span>
+        </button>
+        <button type="button" id="btnAssetPackBackToBrief" class="tool-btn asset-pack-secondary-btn" title="Edit theme or re-plan">
+          <i class="app-icon" data-lucide="arrow-left"></i>
+          <span>Brief</span>
+        </button>
+      </div>
+
       <!-- Batch Execution Controls -->
       <div class="asset-pack-batch-bar">
         <div class="tool-row asset-pack-action-row" style="margin-bottom: 6px;">
@@ -204,25 +221,8 @@
         </div>
 
         <div id="assetPackBatchStatusLine" class="asset-pack-status-line">
-          Plan an asset pack in Tab 1 or add manual slots below.
+          Plan an asset pack in Tab 1 or add manual slots above.
         </div>
-      </div>
-
-      <!-- Hidden file input reused for per-slot reference image uploads -->
-      <input type="file" id="assetPackSlotImgInput" accept="image/*" multiple style="display: none;" />
-
-      <!-- Scrollable Slot Queue -->
-      <div id="assetPackSlotList" class="asset-pack-slot-list"></div>
-
-      <div class="tool-row asset-pack-action-row" style="margin-top: 2px;">
-        <button type="button" id="btnAssetPackAddSlot" class="tool-btn asset-pack-secondary-btn asset-pack-flex-btn">
-          <i class="app-icon" data-lucide="plus"></i>
-          <span>Add Asset Slot</span>
-        </button>
-        <button type="button" id="btnAssetPackBackToBrief" class="tool-btn asset-pack-secondary-btn" title="Edit theme or re-plan">
-          <i class="app-icon" data-lucide="arrow-left"></i>
-          <span>Brief</span>
-        </button>
       </div>
     </div>
 

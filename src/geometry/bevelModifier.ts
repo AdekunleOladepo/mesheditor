@@ -178,7 +178,7 @@ export function computeBeveledSnapshot(
 
   const numTris = Math.floor(ind.length / 3);
   const faceNormals: Vector3[] = new Array(numTris);
-  const faceCenters: Vector3[] = new Array(numTris);
+  const faceAreas: number[] = new Array(numTris);
   const edgeToFaces = new Map<string, number[]>();
 
   const makeEdgeKey = (a: number, b: number) => (a < b ? `${a}_${b}` : `${b}_${a}`);
@@ -198,14 +198,16 @@ export function computeBeveledSnapshot(
 
     const e1 = p1.subtract(p0);
     const e2 = p2.subtract(p0);
-    const n = Vector3.Cross(e1, e2);
-    if (n.lengthSquared() > 1e-12) {
-      n.normalize();
+    // Babylon.js left-handed outward normal matches VertexData.ComputeNormals: Cross(e2, e1)
+    const n = Vector3.Cross(e2, e1);
+    const len = n.length();
+    faceAreas[f] = len * 0.5;
+    if (len > 1e-8) {
+      n.scaleInPlace(1 / len);
     } else {
       n.set(0, 1, 0);
     }
     faceNormals[f] = n;
-    faceCenters[f] = p0.add(p1).add(p2).scaleInPlace(1 / 3);
 
     if (c0 !== c1 && c1 !== c2 && c2 !== c0) {
       const k01 = makeEdgeKey(c0, c1);
@@ -224,7 +226,6 @@ export function computeBeveledSnapshot(
   const cosThreshold = Math.cos((angleThresholdDeg * Math.PI) / 180);
   const sharpEdges = new Set<string>();
   const sharpCanonVerts = new Set<number>();
-  const canonAdjSharpNormals = new Map<number, Vector3[]>();
 
   for (const [edgeKey, faces] of edgeToFaces.entries()) {
     if (faces.length >= 2) {
@@ -233,16 +234,9 @@ export function computeBeveledSnapshot(
       const dot = Vector3.Dot(nA, nB);
       if (dot <= cosThreshold) {
         sharpEdges.add(edgeKey);
-        const [aStr, bStr] = edgeKey.split('_');
-        const ca = Number(aStr);
-        const cb = Number(bStr);
-        sharpCanonVerts.add(ca);
-        sharpCanonVerts.add(cb);
-
-        if (!canonAdjSharpNormals.has(ca)) canonAdjSharpNormals.set(ca, []);
-        if (!canonAdjSharpNormals.has(cb)) canonAdjSharpNormals.set(cb, []);
-        canonAdjSharpNormals.get(ca)!.push(nA, nB);
-        canonAdjSharpNormals.get(cb)!.push(nA, nB);
+        const sep = edgeKey.indexOf('_');
+        sharpCanonVerts.add(Number(edgeKey.slice(0, sep)));
+        sharpCanonVerts.add(Number(edgeKey.slice(sep + 1)));
       }
     }
   }
@@ -262,9 +256,177 @@ export function computeBeveledSnapshot(
     };
   }
 
-  // Step 3: Build chamfered / beveled geometry along sharp edges & corners
-  // For each face that touches at least one sharp edge or sharp vertex, we inset its corner vertices
-  // slightly toward the face center and bridge the chamfer gap with smooth fillet strips!
+  // Step 3: Flood-fill coplanar / smooth triangles into planar face groups across non-sharp edges.
+  // Keeping coplanar triangles in the same group ensures internal quad diagonals are NEVER beveled
+  // and adjacent coplanar triangles share identical inset vertex positions, normals, and UVs.
+  const faceGroup = new Int32Array(numTris).fill(-1);
+  const groupNormals: Vector3[] = [];
+  const groupFaces: number[][] = [];
+
+  for (let f = 0; f < numTris; f++) {
+    if (faceGroup[f] !== -1) continue;
+    const gId = groupNormals.length;
+    const stack = [f];
+    faceGroup[f] = gId;
+    const members: number[] = [];
+    const weightedN = new Vector3(0, 0, 0);
+
+    while (stack.length > 0) {
+      const cur = stack.pop()!;
+      members.push(cur);
+      const area = Math.max(faceAreas[cur], 1e-6);
+      weightedN.addInPlace(faceNormals[cur].scale(area));
+
+      const c0 = vertToCanon[ind[cur * 3]];
+      const c1 = vertToCanon[ind[cur * 3 + 1]];
+      const c2 = vertToCanon[ind[cur * 3 + 2]];
+      const edges = [makeEdgeKey(c0, c1), makeEdgeKey(c1, c2), makeEdgeKey(c2, c0)];
+
+      for (const ek of edges) {
+        if (sharpEdges.has(ek)) continue;
+        const adj = edgeToFaces.get(ek);
+        if (!adj) continue;
+        for (const nb of adj) {
+          if (faceGroup[nb] === -1 && Vector3.Dot(faceNormals[cur], faceNormals[nb]) > cosThreshold) {
+            faceGroup[nb] = gId;
+            stack.push(nb);
+          }
+        }
+      }
+    }
+
+    if (weightedN.lengthSquared() > 1e-12) {
+      weightedN.normalize();
+    } else {
+      weightedN.copyFrom(faceNormals[f]);
+    }
+    groupNormals.push(weightedN);
+    groupFaces.push(members);
+  }
+
+  // Step 4: Compute one shared canonical crest position & smooth normal per sharp vertex
+  // so adjacent faces meeting at a sharp edge or corner are 100% watertight with zero gaps.
+  const canonGroups = new Map<number, Set<number>>();
+  const canonMinEdgeLen = new Map<number, number>();
+
+  for (let f = 0; f < numTris; f++) {
+    const gId = faceGroup[f];
+    const cVerts = [
+      vertToCanon[ind[f * 3]],
+      vertToCanon[ind[f * 3 + 1]],
+      vertToCanon[ind[f * 3 + 2]],
+    ];
+    for (let k = 0; k < 3; k++) {
+      const ca = cVerts[k];
+      const cb = cVerts[(k + 1) % 3];
+      if (!canonGroups.has(ca)) canonGroups.set(ca, new Set());
+      canonGroups.get(ca)!.add(gId);
+
+      const len = Vector3.Distance(canonPositions[ca], canonPositions[cb]);
+      if (len > 1e-6) {
+        const prevA = canonMinEdgeLen.get(ca);
+        if (prevA === undefined || len < prevA) canonMinEdgeLen.set(ca, len);
+        const prevB = canonMinEdgeLen.get(cb);
+        if (prevB === undefined || len < prevB) canonMinEdgeLen.set(cb, len);
+      }
+    }
+  }
+
+  const canonSmoothNormal = new Map<number, Vector3>();
+  const canonCrestPos = new Map<number, Vector3>();
+  const canonEffectiveInset = new Map<number, number>();
+
+  for (const cIdx of sharpCanonVerts) {
+    const groups = canonGroups.get(cIdx);
+    const avgN = new Vector3(0, 0, 0);
+    if (groups) {
+      for (const gId of groups) {
+        avgN.addInPlace(groupNormals[gId]);
+      }
+    }
+    if (avgN.lengthSquared() > 1e-12) {
+      avgN.normalize();
+    } else {
+      avgN.set(0, 1, 0);
+    }
+    canonSmoothNormal.set(cIdx, avgN);
+
+    const minLen = canonMinEdgeLen.get(cIdx) ?? width * 3;
+    const effInset = Math.min(width, minLen * 0.42);
+    canonEffectiveInset.set(cIdx, effInset);
+    // Pull the shared crest slightly inward along the outward smooth normal
+    canonCrestPos.set(cIdx, canonPositions[cIdx].subtract(avgN.scale(effInset * 0.35)));
+  }
+
+  // Step 5: For each planar group g and each sharp canonical vertex cIdx on its perimeter,
+  // compute a single shared in-plane inset position innerP(g, cIdx) perpendicular to g's sharp edges.
+  const groupInnerPos = new Map<string, Vector3>();
+  const makeGroupVertKey = (gId: number, cIdx: number) => `${gId}_${cIdx}`;
+
+  for (let gId = 0; gId < groupFaces.length; gId++) {
+    const gNormal = groupNormals[gId];
+    // Collect inward unit normals for sharp boundary edges of group gId per canonical vertex
+    const vertInwardDirs = new Map<number, Vector3[]>();
+
+    for (const f of groupFaces[gId]) {
+      const cVerts = [
+        vertToCanon[ind[f * 3]],
+        vertToCanon[ind[f * 3 + 1]],
+        vertToCanon[ind[f * 3 + 2]],
+      ];
+      for (let k = 0; k < 3; k++) {
+        const ca = cVerts[k];
+        const cb = cVerts[(k + 1) % 3];
+        const cc = cVerts[(k + 2) % 3];
+        const ek = makeEdgeKey(ca, cb);
+        if (!sharpEdges.has(ek)) continue;
+
+        const pa = canonPositions[ca];
+        const pb = canonPositions[cb];
+        const pc = canonPositions[cc];
+        const edgeVec = pb.subtract(pa);
+        const edgeLen = edgeVec.length();
+        if (edgeLen < 1e-8) continue;
+        edgeVec.scaleInPlace(1 / edgeLen);
+
+        // Candidate in-plane perpendicular to sharp edge
+        const inward = Vector3.Cross(gNormal, edgeVec);
+        if (inward.lengthSquared() < 1e-12) continue;
+        inward.normalize();
+        // Ensure it points toward the interior of triangle (pa, pb, pc)
+        if (Vector3.Dot(inward, pc.subtract(pa)) < 0) {
+          inward.scaleInPlace(-1);
+        }
+
+        if (!vertInwardDirs.has(ca)) vertInwardDirs.set(ca, []);
+        if (!vertInwardDirs.has(cb)) vertInwardDirs.set(cb, []);
+        vertInwardDirs.get(ca)!.push(inward);
+        vertInwardDirs.get(cb)!.push(inward);
+      }
+    }
+
+    for (const [cIdx, dirs] of vertInwardDirs.entries()) {
+      const effInset = canonEffectiveInset.get(cIdx) ?? width;
+      const sumDir = new Vector3(0, 0, 0);
+      for (const d of dirs) sumDir.addInPlace(d);
+      const sumLen = sumDir.length();
+
+      let offset: Vector3;
+      if (sumLen > 1e-6) {
+        const unitBisector = sumDir.scale(1 / sumLen);
+        // Miter scale so perpendicular distance to each sharp edge equals effInset
+        const cosHalf = Math.max(0.5, Vector3.Dot(unitBisector, dirs[0]));
+        const miterDist = Math.min(effInset / cosHalf, effInset * 1.6);
+        offset = unitBisector.scale(miterDist);
+      } else {
+        offset = new Vector3(0, 0, 0);
+      }
+
+      groupInnerPos.set(makeGroupVertKey(gId, cIdx), canonPositions[cIdx].add(offset));
+    }
+  }
+
+  // Step 6: Emit seamless inset planar faces + fillet strips strictly along sharp edges
   const outPositions: number[] = [];
   const outNormals: number[] = [];
   const outUVs: number[] = [];
@@ -273,31 +435,6 @@ export function computeBeveledSnapshot(
 
   const hasUVs = !!(uvs && uvs.length >= (pos.length / 3) * 2);
   const hasColors = !!(colors && colors.length >= (pos.length / 3) * 4);
-
-  // Compute average sharp normal per canonical vertex for smooth fillet normal blending
-  const canonSmoothNormal = new Map<number, Vector3>();
-  for (const [cIdx, nList] of canonAdjSharpNormals.entries()) {
-    const avg = new Vector3(0, 0, 0);
-    for (const n of nList) avg.addInPlace(n);
-    if (avg.lengthSquared() > 1e-8) {
-      avg.normalize();
-    } else {
-      avg.set(0, 1, 0);
-    }
-    canonSmoothNormal.set(cIdx, avg);
-  }
-
-  // Compute canonical vertex neighbor centroids along sharp edges for tangential rounding
-  const canonNeighbors = new Map<number, Set<number>>();
-  for (const edgeKey of sharpEdges) {
-    const [aStr, bStr] = edgeKey.split('_');
-    const ca = Number(aStr);
-    const cb = Number(bStr);
-    if (!canonNeighbors.has(ca)) canonNeighbors.set(ca, new Set());
-    if (!canonNeighbors.has(cb)) canonNeighbors.set(cb, new Set());
-    canonNeighbors.get(ca)!.add(cb);
-    canonNeighbors.get(cb)!.add(ca);
-  }
 
   const pushVertex = (
     p: Vector3,
@@ -317,128 +454,132 @@ export function computeBeveledSnapshot(
     return idx;
   };
 
+  const getUV = (vi: number): [number, number] =>
+    hasUVs ? [uvs![vi * 2], uvs![vi * 2 + 1]] : [0, 0];
+  const getCol = (vi: number): [number, number, number, number] =>
+    hasColors
+      ? [colors![vi * 4], colors![vi * 4 + 1], colors![vi * 4 + 2], colors![vi * 4 + 3]]
+      : [1, 1, 1, 1];
+
+  // Interpolate UV at a point `p` in the plane of triangle (p0, p1, p2) via barycentric coordinates
+  // so texture mapping remains continuous across coplanar quad diagonals.
+  const projectUV = (
+    p: Vector3,
+    p0: Vector3,
+    p1: Vector3,
+    p2: Vector3,
+    uv0: [number, number],
+    uv1: [number, number],
+    uv2: [number, number]
+  ): [number, number] => {
+    if (!hasUVs) return [0, 0];
+    const v0 = p1.subtract(p0);
+    const v1 = p2.subtract(p0);
+    const v2 = p.subtract(p0);
+    const d00 = Vector3.Dot(v0, v0);
+    const d01 = Vector3.Dot(v0, v1);
+    const d11 = Vector3.Dot(v1, v1);
+    const d20 = Vector3.Dot(v2, v0);
+    const d21 = Vector3.Dot(v2, v1);
+    const denom = d00 * d11 - d01 * d01;
+    if (Math.abs(denom) < 1e-10) return uv0;
+    const bv = (d11 * d20 - d01 * d21) / denom;
+    const bw = (d00 * d21 - d01 * d20) / denom;
+    const bu = 1 - bv - bw;
+    return [
+      bu * uv0[0] + bv * uv1[0] + bw * uv2[0],
+      bu * uv0[1] + bv * uv1[1] + bw * uv2[1],
+    ];
+  };
+
   for (let f = 0; f < numTris; f++) {
     const i0 = ind[f * 3];
     const i1 = ind[f * 3 + 1];
     const i2 = ind[f * 3 + 2];
     const origVerts = [i0, i1, i2];
     const cVerts = [vertToCanon[i0], vertToCanon[i1], vertToCanon[i2]];
-    const fNormal = faceNormals[f];
-    const fCenter = faceCenters[f];
+    const gId = faceGroup[f];
+    const gNormal = groupNormals[gId];
 
-    const touchesSharp =
-      sharpCanonVerts.has(cVerts[0]) ||
-      sharpCanonVerts.has(cVerts[1]) ||
-      sharpCanonVerts.has(cVerts[2]);
+    const p0 = canonPositions[cVerts[0]];
+    const p1 = canonPositions[cVerts[1]];
+    const p2 = canonPositions[cVerts[2]];
+    const uv0 = getUV(i0);
+    const uv1 = getUV(i1);
+    const uv2 = getUV(i2);
+    const origUVs: Array<[number, number]> = [uv0, uv1, uv2];
 
-    const getUV = (vi: number): [number, number] =>
-      hasUVs ? [uvs![vi * 2], uvs![vi * 2 + 1]] : [0, 0];
-    const getCol = (vi: number): [number, number, number, number] =>
-      hasColors
-        ? [colors![vi * 4], colors![vi * 4 + 1], colors![vi * 4 + 2], colors![vi * 4 + 3]]
-        : [1, 1, 1, 1];
+    // Inner positions for this triangle (coplanar neighbors share exact same innerP)
+    const innerPositions: Vector3[] = [0, 1, 2].map((k) => {
+      const cIdx = cVerts[k];
+      return groupInnerPos.get(makeGroupVertKey(gId, cIdx)) ?? canonPositions[cIdx];
+    });
+    const innerUVs: Array<[number, number]> = [0, 1, 2].map((k) =>
+      innerPositions[k] === canonPositions[cVerts[k]]
+        ? origUVs[k]
+        : projectUV(innerPositions[k], p0, p1, p2, uv0, uv1, uv2)
+    );
 
-    if (!touchesSharp) {
-      const newTri: number[] = [];
-      for (let k = 0; k < 3; k++) {
-        const vi = origVerts[k];
-        const p = new Vector3(pos[vi * 3], pos[vi * 3 + 1], pos[vi * 3 + 2]);
-        const [u, v] = getUV(vi);
-        const [r, g, b, a] = getCol(vi);
-        newTri.push(pushVertex(p, fNormal, u, v, r, g, b, a));
-      }
-      outIndices.push(newTri[0], newTri[1], newTri[2]);
-      continue;
+    // 1. Emit the flat inner triangle (seamless across coplanar quad diagonals)
+    const coreIdx: number[] = [];
+    for (let k = 0; k < 3; k++) {
+      const [u, v] = innerUVs[k];
+      const [r, g, b, a] = getCol(origVerts[k]);
+      coreIdx.push(pushVertex(innerPositions[k], gNormal, u, v, r, g, b, a));
     }
+    outIndices.push(coreIdx[0], coreIdx[1], coreIdx[2]);
 
-    // Face touches at least one sharp edge:
-    // Create inset inner triangle + N-segment rounded bevel transition rings to the shared sharp boundary
-    const ringCount = segments;
-    const rings: number[][] = [];
+    // 2. Emit smooth fillet strips ONLY along edges that are actually sharp
+    for (let k = 0; k < 3; k++) {
+      const kNext = (k + 1) % 3;
+      const ca = cVerts[k];
+      const cb = cVerts[kNext];
+      if (!sharpEdges.has(makeEdgeKey(ca, cb))) continue;
 
-    // Ring 0 = outer boundary (smoothed onto the fillet crest)
-    // Ring `ringCount` = inner flat face boundary
-    for (let s = 0; s <= ringCount; s++) {
-      const t = s / ringCount; // 0 = outer crest, 1 = inner flat face
-      const ringIndices: number[] = [];
+      const crestA = canonCrestPos.get(ca) ?? canonPositions[ca];
+      const crestB = canonCrestPos.get(cb) ?? canonPositions[cb];
+      const innerA = innerPositions[k];
+      const innerB = innerPositions[kNext];
+      const smoothNA = canonSmoothNormal.get(ca) ?? gNormal;
+      const smoothNB = canonSmoothNormal.get(cb) ?? gNormal;
+      const effA = canonEffectiveInset.get(ca) ?? width;
+      const effB = canonEffectiveInset.get(cb) ?? width;
 
-      for (let k = 0; k < 3; k++) {
-        const vi = origVerts[k];
-        const cIdx = cVerts[k];
-        const baseP = canonPositions[cIdx];
-        const [u0, v0] = getUV(vi);
-        const [r, g, b, a] = getCol(vi);
+      const [uCrestA, vCrestA] = origUVs[k];
+      const [uCrestB, vCrestB] = origUVs[kNext];
+      const [uInnerA, vInnerA] = innerUVs[k];
+      const [uInnerB, vInnerB] = innerUVs[kNext];
+      const [rA, gA, bA, aA] = getCol(origVerts[k]);
+      const [rB, gB, bB, aB] = getCol(origVerts[kNext]);
 
-        if (!sharpCanonVerts.has(cIdx)) {
-          // Non-sharp vertex stays anchored on the flat face
-          ringIndices.push(pushVertex(baseP, fNormal, u0, v0, r, g, b, a));
-          continue;
-        }
+      // Build `segments + 1` rows from crest (s = 0) to inner flat face (s = segments)
+      const rows: Array<[number, number]> = [];
+      for (let s = 0; s <= segments; s++) {
+        const t = s / segments;
+        const nA = Vector3.Lerp(smoothNA, gNormal, t).normalize();
+        const nB = Vector3.Lerp(smoothNB, gNormal, t).normalize();
+        const liftA = segments > 1 ? Math.sin(t * Math.PI) * effA * 0.16 : 0;
+        const liftB = segments > 1 ? Math.sin(t * Math.PI) * effB * 0.16 : 0;
 
-        const smoothN = canonSmoothNormal.get(cIdx) || fNormal;
-        const toCenter = fCenter.subtract(baseP);
-        const edgeLen = toCenter.length();
-        const maxInset = Math.min(width, edgeLen * 0.42);
-        const insetDir = edgeLen > 1e-6 ? toCenter.scale(1 / edgeLen) : new Vector3(0, 0, 0);
+        const posA = Vector3.Lerp(crestA, innerA, t).addInPlace(nA.scale(liftA));
+        const posB = Vector3.Lerp(crestB, innerB, t).addInPlace(nB.scale(liftB));
+        const uA = uCrestA + (uInnerA - uCrestA) * t;
+        const vA = vCrestA + (vInnerA - vCrestA) * t;
+        const uB = uCrestB + (uInnerB - uCrestB) * t;
+        const vB = vCrestB + (vInnerB - vCrestB) * t;
 
-        // Compute neighbor-averaged crest point for smooth corner rounding
-        let crestP = baseP.subtract(smoothN.scale(maxInset * 0.32));
-        const nbrs = canonNeighbors.get(cIdx);
-        if (nbrs && nbrs.size > 0) {
-          const nbrAvg = new Vector3(0, 0, 0);
-          for (const nIdx of nbrs) {
-            nbrAvg.addInPlace(canonPositions[nIdx]);
-          }
-          nbrAvg.scaleInPlace(1 / nbrs.size);
-          crestP = Vector3.Lerp(crestP, nbrAvg, Math.min(0.35, width * 0.8));
-        }
-
-        // Inner point on the flat face
-        const innerP = baseP.add(insetDir.scale(maxInset));
-
-        // Circular arc / quadratic Bezier interpolation between crestP (s=0) and innerP (s=1)
-        // Control point is baseP lifted slightly along blended normal for rounded fillet profile
-        const filletLift = segments > 1 ? Math.sin(t * Math.PI) * maxInset * 0.22 : 0;
-        const blendedN = Vector3.Lerp(smoothN, fNormal, t).normalize();
-        const posOnArc = Vector3.Lerp(crestP, innerP, t).addInPlace(blendedN.scale(filletLift));
-
-        // Interpolate UV slightly toward face UV centroid
-        const [uc0, vc0] = getUV(origVerts[0]);
-        const [uc1, vc1] = getUV(origVerts[1]);
-        const [uc2, vc2] = getUV(origVerts[2]);
-        const uCenter = (uc0 + uc1 + uc2) / 3;
-        const vCenter = (vc0 + vc1 + vc2) / 3;
-        const uvInsetFactor = edgeLen > 1e-6 ? (maxInset / edgeLen) * t * 0.5 : 0;
-        const u = u0 + (uCenter - u0) * uvInsetFactor;
-        const v = v0 + (vCenter - v0) * uvInsetFactor;
-
-        ringIndices.push(pushVertex(posOnArc, blendedN, u, v, r, g, b, a));
+        const idxA = pushVertex(posA, nA, uA, vA, rA, gA, bA, aA);
+        const idxB = pushVertex(posB, nB, uB, vB, rB, gB, bB, aB);
+        rows.push([idxA, idxB]);
       }
 
-      rings.push(ringIndices);
-    }
-
-    // Stitch consecutive rings with quad strips (2 triangles per edge per ring step)
-    for (let s = 0; s < ringCount; s++) {
-      const outerRing = rings[s];
-      const innerRing = rings[s + 1];
-      for (let k = 0; k < 3; k++) {
-        const kNext = (k + 1) % 3;
-        const o0 = outerRing[k];
-        const o1 = outerRing[kNext];
-        const in0 = innerRing[k];
-        const in1 = innerRing[kNext];
-
-        if (o0 !== in0 || o1 !== in1) {
-          outIndices.push(o0, o1, in1);
-          outIndices.push(o0, in1, in0);
-        }
+      for (let s = 0; s < segments; s++) {
+        const [o0, o1] = rows[s];
+        const [in0, in1] = rows[s + 1];
+        outIndices.push(o0, o1, in1);
+        outIndices.push(o0, in1, in0);
       }
     }
-
-    // Emit the innermost flat triangle
-    const coreRing = rings[ringCount];
-    outIndices.push(coreRing[0], coreRing[1], coreRing[2]);
   }
 
   return {

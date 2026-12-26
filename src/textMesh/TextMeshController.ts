@@ -1,5 +1,6 @@
 import {
   Color3,
+  CreateTextShapePaths,
   Matrix,
   Mesh,
   MeshBuilder,
@@ -8,6 +9,7 @@ import {
   PointerInfo,
   Quaternion,
   Vector3,
+  VertexData,
 } from '@babylonjs/core';
 import type { Nullable, Observer } from '@babylonjs/core';
 import * as earcutModule from 'earcut';
@@ -514,24 +516,12 @@ export class TextMeshController {
   private buildBabylonTextMesh(name: string, config: TextMeshConfig, fontData: any): Mesh {
     let textMesh: Nullable<Mesh> = null;
     try {
-      textMesh = MeshBuilder.CreateText(
-        name,
-        config.text,
-        fontData,
-        {
-          size: config.size,
-          resolution: config.resolution,
-          depth: config.depth,
-          sideOrientation: Mesh.DOUBLESIDE,
-        },
-        this.service.scene,
-        earcut,
-      );
+      textMesh = this.buildManifoldTextMesh(name, config, fontData);
     } catch {
       textMesh = null;
     }
 
-    // Fallback if CreateText returned null (e.g. unsupported charactersonly)
+    // Fallback if text path extrusion returned null (e.g. unsupported characters only)
     if (!textMesh || textMesh.getTotalVertices() === 0) {
       textMesh?.dispose();
       textMesh = MeshBuilder.CreateBox(
@@ -566,6 +556,320 @@ export class TextMeshController {
 
     textMesh.isPickable = true;
     return textMesh;
+  }
+
+  /**
+   * Builds a watertight, single-sided, outward-facing 2-manifold 3D text mesh
+   * from typeface glyph paths. Unlike Babylon's MeshBuilder.CreateText (which
+   * forces Mesh.DOUBLESIDE and produces non-manifold ExtrudePolygon winding),
+   * the resulting geometry works cleanly with both CSG2 (Manifold) and legacy CSG.
+   */
+  private buildManifoldTextMesh(name: string, config: TextMeshConfig, fontData: any): Nullable<Mesh> {
+    const shapePaths = CreateTextShapePaths(config.text, config.size, config.resolution, fontData);
+    if (!shapePaths || shapePaths.length === 0) return null;
+
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+
+    const zFront = -config.depth / 2;
+    const zBack = config.depth / 2;
+    const uvScale = config.size > 0 ? 1 / config.size : 1;
+
+    for (const shapePath of shapePaths) {
+      if (!shapePath.paths || !shapePath.paths.length) continue;
+      const holes = shapePath.holes ? shapePath.holes.slice() : [];
+
+      for (const path of shapePath.paths) {
+        let outer = this.cleanContour2D(path.getPoints());
+        if (outer.length < 3 || Math.abs(this.signedArea2D(outer)) < 1e-8) continue;
+
+        // Outer contour must be CCW (positive signed area in XY)
+        if (this.signedArea2D(outer) < 0) {
+          outer = outer.reverse();
+        }
+
+        const holeRings: Array<Array<{ x: number; y: number }>> = [];
+        const localHolesCopy = holes.slice();
+        for (const hole of localHolesCopy) {
+          const pts = hole.getPoints();
+          if (pts.some((p) => path.isPointInside(p))) {
+            let ring = this.cleanContour2D(pts);
+            if (ring.length >= 3 && Math.abs(this.signedArea2D(ring)) >= 1e-8) {
+              // Hole contour must be CW (negative signed area in XY)
+              if (this.signedArea2D(ring) > 0) {
+                ring = ring.reverse();
+              }
+              holeRings.push(ring);
+            }
+            const idx = holes.indexOf(hole);
+            if (idx !== -1) holes.splice(idx, 1);
+          }
+        }
+        if (!holeRings.length && holes.length) {
+          for (const hole of holes) {
+            let ring = this.cleanContour2D(hole.getPoints());
+            if (ring.length >= 3 && Math.abs(this.signedArea2D(ring)) >= 1e-8) {
+              if (this.signedArea2D(ring) > 0) {
+                ring = ring.reverse();
+              }
+              holeRings.push(ring);
+            }
+          }
+          holes.length = 0;
+        }
+
+        const flat: number[] = [];
+        const holeIndices: number[] = [];
+        for (const p of outer) flat.push(p.x, p.y);
+        for (const h of holeRings) {
+          holeIndices.push(flat.length / 2);
+          for (const p of h) flat.push(p.x, p.y);
+        }
+
+        const { tris, halfEdges } = this.triangulateClean2D(flat, holeIndices);
+        if (tris.length === 0) continue;
+
+        const total2DVerts = flat.length / 2;
+
+        // Front cap vertices (z = zFront, outward normal (0, 0, -1))
+        const frontBase = positions.length / 3;
+        for (let i = 0; i < total2DVerts; i++) {
+          const x = flat[i * 2];
+          const y = flat[i * 2 + 1];
+          positions.push(x, y, zFront);
+          normals.push(0, 0, -1);
+          uvs.push(x * uvScale, y * uvScale);
+        }
+
+        // Back cap vertices (z = zBack, outward normal (0, 0, +1))
+        const backBase = positions.length / 3;
+        for (let i = 0; i < total2DVerts; i++) {
+          const x = flat[i * 2];
+          const y = flat[i * 2 + 1];
+          positions.push(x, y, zBack);
+          normals.push(0, 0, 1);
+          uvs.push(x * uvScale, y * uvScale);
+        }
+
+        // Front and back cap triangles (matching Babylon left-handed FRONTSIDE winding)
+        for (const [a, b, c] of tris) {
+          indices.push(frontBase + a, frontBase + b, frontBase + c);
+          indices.push(backBase + a, backBase + c, backBase + b);
+        }
+
+        // Side walls emitted strictly from unpaired boundary half-edges of the cap triangulation
+        for (const [key, count] of halfEdges.entries()) {
+          const sep = key.indexOf('_');
+          const u = Number(key.slice(0, sep));
+          const v = Number(key.slice(sep + 1));
+          const x0 = flat[u * 2];
+          const y0 = flat[u * 2 + 1];
+          const x1 = flat[v * 2];
+          const y1 = flat[v * 2 + 1];
+          const dx = x1 - x0;
+          const dy = y1 - y0;
+          const len = Math.hypot(dx, dy);
+          if (len < 1e-8) continue;
+          const nx = dy / len;
+          const ny = -dx / len;
+
+          for (let k = 0; k < count; k++) {
+            const base = positions.length / 3;
+            // 0: f0, 1: f1, 2: b0, 3: b1
+            positions.push(
+              x0, y0, zFront,
+              x1, y1, zFront,
+              x0, y0, zBack,
+              x1, y1, zBack,
+            );
+            normals.push(
+              nx, ny, 0,
+              nx, ny, 0,
+              nx, ny, 0,
+              nx, ny, 0,
+            );
+            uvs.push(
+              0, 0,
+              len * uvScale, 0,
+              0, config.depth * uvScale,
+              len * uvScale, config.depth * uvScale,
+            );
+            indices.push(
+              base + 1, base + 0, base + 2,
+              base + 1, base + 2, base + 3,
+            );
+          }
+        }
+      }
+    }
+
+    if (positions.length === 0 || indices.length === 0) return null;
+
+    const mesh = new Mesh(name, this.service.scene);
+    const vertexData = new VertexData();
+    vertexData.positions = positions;
+    vertexData.normals = normals;
+    vertexData.uvs = uvs;
+    vertexData.indices = indices;
+    vertexData.applyToMesh(mesh, true);
+    return mesh;
+  }
+
+  private cleanContour2D(
+    pts: Array<{ x: number; y: number }>,
+    eps: number = 1e-5,
+  ): Array<{ x: number; y: number }> {
+    const out: Array<{ x: number; y: number }> = [];
+    for (const p of pts) {
+      if (out.length === 0 || Math.hypot(p.x - out[out.length - 1].x, p.y - out[out.length - 1].y) > eps) {
+        out.push({ x: p.x, y: p.y });
+      }
+    }
+    while (out.length > 1 && Math.hypot(out[out.length - 1].x - out[0].x, out[out.length - 1].y - out[0].y) <= eps) {
+      out.pop();
+    }
+    let changed = true;
+    while (changed && out.length >= 3) {
+      changed = false;
+      for (let i = 0; i < out.length; i++) {
+        const prev = out[(i - 1 + out.length) % out.length];
+        const curr = out[i];
+        const next = out[(i + 1) % out.length];
+        const dx1 = curr.x - prev.x;
+        const dy1 = curr.y - prev.y;
+        const dx2 = next.x - curr.x;
+        const dy2 = next.y - curr.y;
+        const l1 = Math.hypot(dx1, dy1);
+        const l2 = Math.hypot(dx2, dy2);
+        if (l1 <= eps || l2 <= eps || Math.abs(dx1 * dy2 - dy1 * dx2) <= 1e-6 * l1 * l2) {
+          out.splice(i, 1);
+          changed = true;
+          break;
+        }
+      }
+    }
+    return out;
+  }
+
+  private signedArea2D(ring: Array<{ x: number; y: number }>): number {
+    let area = 0;
+    for (let i = 0, n = ring.length; i < n; i++) {
+      const p = ring[i];
+      const q = ring[(i + 1) % n];
+      area += p.x * q.y - q.x * p.y;
+    }
+    return area * 0.5;
+  }
+
+  private computeBoundaryHalfEdges2D(tris: Array<[number, number, number]>): Map<string, number> {
+    const halfEdges = new Map<string, number>();
+    const addHalfEdge = (u: number, v: number) => {
+      const revKey = `${v}_${u}`;
+      const revCount = halfEdges.get(revKey) || 0;
+      if (revCount > 0) {
+        if (revCount === 1) halfEdges.delete(revKey);
+        else halfEdges.set(revKey, revCount - 1);
+      } else {
+        const key = `${u}_${v}`;
+        halfEdges.set(key, (halfEdges.get(key) || 0) + 1);
+      }
+    };
+    for (const [a, b, c] of tris) {
+      addHalfEdge(a, b);
+      addHalfEdge(b, c);
+      addHalfEdge(c, a);
+    }
+    return halfEdges;
+  }
+
+  private triangulateClean2D(
+    flat: number[],
+    holeIndices: number[],
+  ): { tris: Array<[number, number, number]>; halfEdges: Map<string, number> } {
+    const raw: number[] = earcut(flat, holeIndices.length ? holeIndices : undefined, 2);
+    if (!raw || raw.length < 3) {
+      return { tris: [], halfEdges: new Map() };
+    }
+
+    const tris: Array<[number, number, number]> = [];
+    for (let t = 0; t < raw.length; t += 3) {
+      let a = raw[t];
+      let b = raw[t + 1];
+      let c = raw[t + 2];
+      if (a === b || b === c || c === a) continue;
+      const area2 =
+        (flat[b * 2] - flat[a * 2]) * (flat[c * 2 + 1] - flat[a * 2 + 1]) -
+        (flat[b * 2 + 1] - flat[a * 2 + 1]) * (flat[c * 2] - flat[a * 2]);
+      if (Math.abs(area2) < 1e-10) continue;
+      if (area2 < 0) {
+        const tmp = b;
+        b = c;
+        c = tmp;
+      }
+      tris.push([a, b, c]);
+    }
+
+    // Eliminate any T-junctions on boundary half-edges where earcut omitted a collinear bridge triangle
+    const totalVerts = flat.length / 2;
+    let splitHappened = true;
+    let guard = 0;
+    while (splitHappened && guard++ < 64) {
+      splitHappened = false;
+      const halfEdges = this.computeBoundaryHalfEdges2D(tris);
+      for (const key of halfEdges.keys()) {
+        const sep = key.indexOf('_');
+        const u = Number(key.slice(0, sep));
+        const v = Number(key.slice(sep + 1));
+        const ux = flat[u * 2];
+        const uy = flat[u * 2 + 1];
+        const vx = flat[v * 2];
+        const vy = flat[v * 2 + 1];
+        const dx = vx - ux;
+        const dy = vy - uy;
+        const lenSq = dx * dx + dy * dy;
+        if (lenSq < 1e-12) continue;
+
+        let splitVert = -1;
+        for (let w = 0; w < totalVerts; w++) {
+          if (w === u || w === v) continue;
+          const wx = flat[w * 2];
+          const wy = flat[w * 2 + 1];
+          const t = ((wx - ux) * dx + (wy - uy) * dy) / lenSq;
+          if (t <= 1e-6 || t >= 1 - 1e-6) continue;
+          const cross = Math.abs((wx - ux) * dy - (wy - uy) * dx);
+          if (cross <= 1e-7 * Math.sqrt(lenSq)) {
+            splitVert = w;
+            break;
+          }
+        }
+
+        if (splitVert !== -1) {
+          for (let i = 0; i < tris.length; i++) {
+            const [a, b, c] = tris[i];
+            if (a === u && b === v) {
+              tris.splice(i, 1, [a, splitVert, c], [splitVert, b, c]);
+              splitHappened = true;
+              break;
+            }
+            if (b === u && c === v) {
+              tris.splice(i, 1, [a, b, splitVert], [a, splitVert, c]);
+              splitHappened = true;
+              break;
+            }
+            if (c === u && a === v) {
+              tris.splice(i, 1, [c, splitVert, b], [splitVert, a, b]);
+              splitHappened = true;
+              break;
+            }
+          }
+          if (splitHappened) break;
+        }
+      }
+    }
+
+    return { tris, halfEdges: this.computeBoundaryHalfEdges2D(tris) };
   }
 
   private applyTextMaterial(mesh: Mesh, config: TextMeshConfig): void {

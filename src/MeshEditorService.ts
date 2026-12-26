@@ -4362,7 +4362,7 @@ export class MeshEditorService {
           resCSG2 = targetCSG2.intersect(toolCSG2);
         }
 
-        resultMesh = resCSG2.toMesh(newName, this.scene);
+        resultMesh = resCSG2.toMesh(newName, this.scene, { rebuildNormals: true });
         resCSG2.dispose();
         targetCSG2.dispose();
         toolCSG2.dispose();
