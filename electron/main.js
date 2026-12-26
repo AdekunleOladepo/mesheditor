@@ -244,6 +244,10 @@ function createApplicationMenu() {
       label: 'File',
       submenu: [
         {
+          label: 'New Scene',
+          click: () => sendMenuCommand('file:new'),
+        },
+        {
           label: 'New Window',
           accelerator: 'CmdOrCtrl+N',
           click: () => createWindow(),

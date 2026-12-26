@@ -182,6 +182,22 @@ export class ShaderStudioEditorTool extends AbstractEditorTool {
     );
   }
 
+  public resetState(app: any): void {
+    this.runtime.removeMaterialShader();
+    this.runtime.removeAllPostProcesses();
+    this.sessionShaders = [];
+    this.currentShader = null;
+    this.chatSessionShaderId = null;
+    this.currentMode = 'material';
+    this.clearExportPreview(app);
+    this.updateModeButtons(app);
+    this.syncCodeEditorsFromCurrent(app);
+    this.renderUniformControls(app);
+    this.renderPresetMenu(app);
+    this.renderQuickPromptMenu(app);
+    this.renderSessionShaders(app);
+  }
+
   public onOpen(app: any): void {
     this.attachToHost(app);
     this.ensureBound(app);

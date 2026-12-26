@@ -138,6 +138,7 @@ export interface MeshEditorAppHost {
   hidePromptHelp(): void;
   triggerOpenModel(): void;
   triggerImportModel(): void;
+  newScene?(options?: { skipConfirm?: boolean }): Promise<boolean>;
   triggerReplaceTexture(): void;
   triggerReplaceBumpTexture(): void;
   registerToolMenuItem(item: MenuItemDefinition): void;

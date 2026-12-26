@@ -400,13 +400,7 @@ export class AIAgentUIService {
     // Clear chat history
     this.app.getElement('btnAIClearChat')?.addEventListener('click', (e) => {
       e.stopPropagation();
-      this.app.service.aiAgent.clearChatHistory();
-      this.refreshTokenUsageUI();
-      this.hideTokenCostPopover();
-      const chatLog = this.app.getElement('aiChatLog');
-      if (chatLog) {
-        chatLog.innerHTML = this.initialChatEmptyHtml || AI_CHAT_EMPTY_HTML;
-      }
+      this.resetForNewScene();
       this.app.showToast('AI Agent chat history cleared.', 'info');
     });
 
@@ -1636,6 +1630,18 @@ export class AIAgentUIService {
 
     popover.style.left = `${Math.round(left)}px`;
     popover.style.top = `${Math.round(top)}px`;
+  }
+
+  public resetForNewScene(): void {
+    this.app.service.aiAgent.clearChatHistory();
+    this.promptHistoryCursor = -1;
+    this.promptHistoryDraft = null;
+    this.refreshTokenUsageUI();
+    this.hideTokenCostPopover();
+    const chatLog = this.app.getElement('aiChatLog');
+    if (chatLog) {
+      chatLog.innerHTML = this.initialChatEmptyHtml || AI_CHAT_EMPTY_HTML;
+    }
   }
 
   private hideTokenCostPopover(): void {

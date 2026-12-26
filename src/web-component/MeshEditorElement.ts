@@ -510,6 +510,14 @@ export class MeshEditorElement extends HTMLElement {
   }
 
   /**
+   * Discards all current work and starts a fresh empty scene as on initial load.
+   */
+  public async newScene(options?: { skipConfirm?: boolean }): Promise<boolean> {
+    if (!this.app) return false;
+    return this.app.newScene(options);
+  }
+
+  /**
    * Returns the underlying BabylonJS Scene instance for advanced custom rendering.
    */
   public getScene(): Scene | null {

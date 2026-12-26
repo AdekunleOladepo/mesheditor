@@ -104,6 +104,11 @@ export interface MeshEditorPlatformAdapter {
   onModelLoaded?(filename: string, app: MeshEditorApp): void;
 
   /**
+   * Optional notification hook invoked when the user starts a fresh new scene.
+   */
+  onNewScene?(app: MeshEditorApp): void;
+
+  /**
    * Cleanup resources when the editor is disposed.
    */
   dispose?(): void;

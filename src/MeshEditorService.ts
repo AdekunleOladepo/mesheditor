@@ -11383,9 +11383,16 @@ export class MeshEditorService {
     this.events.onToast?.('Loaded sample 3D character.', 'success');
   }
 
-  public clearModel(): void {
+  public clearModel(options?: { silent?: boolean }): void {
     this.clearSelectionProxy();
+    this.gizmoManager?.attachToNode(null);
     this.highlightLayer.removeAllMeshes();
+    for (const mesh of Array.from(this.boundingBoxHighlightedMeshes)) {
+      if (!mesh.isDisposed()) {
+        mesh.showBoundingBox = false;
+      }
+    }
+    this.boundingBoxHighlightedMeshes.clear();
 
     for (const layer of [...(this.scene.effectLayers || [])]) {
       if (layer !== this.highlightLayer) {
@@ -11463,8 +11470,141 @@ export class MeshEditorService {
 
     this.resetCamera();
     this.updateStats();
+    this.events.onHistoryChanged?.(false, false);
     this.events.onSceneModified?.();
-    this.events.onToast?.('Scene cleared.', 'info');
+    if (!options?.silent) {
+      this.events.onToast?.('Scene cleared.', 'info');
+    }
+  }
+
+  /**
+   * Returns true if the current scene contains any user work, unsaved changes,
+   * history entries, or session state that would be discarded by starting a new scene.
+   */
+  public hasSceneWork(): boolean {
+    if (this.isDocumentDirty) return true;
+    if (this.hasCustomSceneName) return true;
+    if (this.importedMeshes.some((m) => !m.isDisposed())) return true;
+    if (this.groups.some((g) => !g.isDisposed())) return true;
+    if (this.undoStack.length > 0 || this.redoStack.length > 0) return true;
+    if (this.voxelPainter && this.voxelPainter.blocks.size > 0) return true;
+    if (this.pathExtrusion && this.pathExtrusion.paths.length > 0) return true;
+    if (this.animationGroups.length > 0) return true;
+    if (this.aiAgent && this.aiAgent.chatHistory.length > 0) return true;
+    return false;
+  }
+
+  /**
+   * Discards all current work and resets the 3D scene, tools, history, camera,
+   * and document identity back to the clean initial-load state.
+   */
+  public newScene(): void {
+    // 1. Deactivate all interactive 3D tools, placement mode, and viewport rotation
+    this.deactivateOtherInteractive3DTools('none');
+    if (this.isPlaceModeActive) {
+      this.cancelPlacementMode();
+    }
+    if (this.isViewportRotationActive()) {
+      this.setViewportRotation(false);
+    }
+    if (this.viewportShadingMode !== 'textured') {
+      this.setViewportShadingMode('textured');
+    }
+    this.setGizmoMode('translate');
+
+    // 2. Clear clipboard & facet/vertex editor selection state
+    this.clipboardNodes = [];
+    this.clipboardMesh = null;
+    this.selectedFaceId = null;
+    this.selectedFaceIsQuad = false;
+    this.selectedVertexIndex = null;
+    this.selectedVertexIndices = [];
+    this.selectedFaceVertexIndices = [];
+
+    // 3. Clear standard scene models, groups, voxels, paths, animations, lights, cameras, URLs
+    this.clearModel({ silent: true });
+
+    // 4. Dispose any remaining non-helper user meshes, transform nodes, or particle systems
+    for (const mesh of this.scene.meshes.slice()) {
+      if (mesh.isDisposed()) continue;
+      if (mesh === this.gridMesh || this.isEditorHelper(mesh)) continue;
+      try {
+        mesh.dispose();
+      } catch {
+        // Ignore disposal errors on already-invalid meshes
+      }
+    }
+    for (const node of this.scene.transformNodes.slice()) {
+      if (node.isDisposed()) continue;
+      if (this.isEditorHelper(node)) continue;
+      try {
+        node.dispose();
+      } catch {
+        // Ignore disposal errors
+      }
+    }
+    for (const ps of (this.scene.particleSystems || []).slice()) {
+      try {
+        ps.dispose();
+      } catch {
+        // Ignore
+      }
+    }
+
+    // 5. Clear embedded project metadata on the Babylon scene
+    if (this.scene.metadata && typeof this.scene.metadata === 'object' && 'meshEditor' in this.scene.metadata) {
+      const nextMetadata = { ...this.scene.metadata };
+      delete nextMetadata.meshEditor;
+      this.scene.metadata = Object.keys(nextMetadata).length > 0 ? nextMetadata : null;
+    }
+
+    // 6. Reset tool controllers to initial state
+    try {
+      this.heightmapController?.clearHeightmapToBlack(false);
+    } catch {
+      // Ignore in headless/non-canvas environments
+    }
+    try {
+      this.decalController?.clearUnmergedDecals();
+    } catch {
+      // Ignore
+    }
+    try {
+      this.weightPaintController?.clearBoneOverlay();
+    } catch {
+      // Ignore
+    }
+    try {
+      this.keyframeAnimationService?.clearActiveClipTracks();
+    } catch {
+      // Ignore
+    }
+    this.aiAgent?.clearChatHistory();
+
+    // 7. Reset document identity, history state, and export parameters
+    this.undoStack = [];
+    this.redoStack = [];
+    this.savedUndoAction = null;
+    this.historySuppressionDepth = 0;
+    this.capturedActionBatches = [];
+    this.sceneName = MeshEditorService.DEFAULT_SCENE_NAME;
+    this.hasCustomSceneName = false;
+    this.currentFilename = 'model.glb';
+    this.exportParams = {
+      format: 'glb',
+      filename: MeshEditorService.DEFAULT_SCENE_NAME,
+      selectedOnly: false,
+    };
+    this.setDocumentDirty(false);
+    this.events.onDocumentStateChanged?.(this.sceneName, false);
+    this.events.onHistoryChanged?.(false, false);
+    this.events.onSelectionChanged?.([], null, null);
+
+    // 8. Reset camera, stats, and trigger full UI refresh
+    this.resetCamera();
+    this.updateStats();
+    this.markRenderDirty();
+    this.events.onSceneModified?.();
   }
 
   /* =========================================================================

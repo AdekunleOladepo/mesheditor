@@ -3055,6 +3055,7 @@ body.layout-dock #dialog-outliner .dialog-body,
 
 /* Help & Export Modals */
 #aboutModal,
+#newSceneConfirmModal,
 #exportModal,
 #optimizeActionModal,
 #toolHelpModal,
@@ -3072,12 +3073,38 @@ body.layout-dock #dialog-outliner .dialog-body,
 }
 
 #aboutModal.active,
+#newSceneConfirmModal.active,
 #exportModal.active,
 #optimizeActionModal.active,
 #toolHelpModal.active,
 #promptHelpModal.active,
 #heightmapPaintModal.active {
   display: flex;
+}
+
+#newSceneConfirmModal .new-scene-modal-content {
+  width: 380px;
+  max-width: calc(100vw - 32px);
+}
+
+.new-scene-modal-body {
+  padding: 16px 20px;
+}
+
+.new-scene-warning-text {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.btn-danger-confirm {
+  background: var(--danger-color, #f85149);
+  border-color: var(--danger-color, #f85149);
+  color: #ffffff;
+}
+
+.btn-danger-confirm:hover {
+  filter: brightness(1.08);
 }
 
 /* About Modal Dialog Styles */
@@ -5370,6 +5397,7 @@ progress.loading-spinner:indeterminate {
 #app-container.is-ai-scene-locked #btnGizmoRotate,
 #app-container.is-ai-scene-locked #btnGizmoScale,
 #app-container.is-ai-scene-locked #btnGizmoBounds,
+#app-container.is-ai-scene-locked #btnNewScene,
 #app-container.is-ai-scene-locked #btnOpenModel,
 #app-container.is-ai-scene-locked #btnImportModel,
 #app-container.is-ai-scene-locked #btnCenterPivot,

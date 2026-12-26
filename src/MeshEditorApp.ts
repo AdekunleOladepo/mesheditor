@@ -754,6 +754,11 @@ export class MeshEditorApp {
     });
 
     // File Menu Generic Operations
+    this.getElement('btnNewScene')?.addEventListener('click', () => {
+      this.closeAllDropdowns();
+      if (this.isAIGenerating) return;
+      void this.newScene();
+    });
     this.getElement('btnOpenModel')?.addEventListener('click', () => {
       this.closeAllDropdowns();
       if (this.isAIGenerating) return;
@@ -1647,6 +1652,116 @@ export class MeshEditorApp {
    */
   public async saveBabylonScene(): Promise<void> {
     await this.exportAndScreenshot.saveBabylonScene();
+  }
+
+  private hasSceneWorkToDiscard(): boolean {
+    if (this.service.hasSceneWork()) return true;
+    const shaderTool = this.getToolByName('shader_studio') as any;
+    if (shaderTool && typeof shaderTool.exportProjectState === 'function' && shaderTool.exportProjectState()) {
+      return true;
+    }
+    return false;
+  }
+
+  private confirmNewScene(): Promise<boolean> {
+    const modal = this.getElement<HTMLElement>('newSceneConfirmModal');
+    const btnConfirm = this.getElement<HTMLButtonElement>('btnConfirmNewScene');
+    const btnCancel = this.getElement<HTMLButtonElement>('btnCancelNewScene');
+    const btnClose = this.getElement<HTMLButtonElement>('btnCloseNewSceneConfirm');
+
+    if (!modal || !btnConfirm || !btnCancel) {
+      if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+        return Promise.resolve(
+          window.confirm('Discard all current work and start a new empty scene? This cannot be undone.')
+        );
+      }
+      return Promise.resolve(true);
+    }
+
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+
+      const finish = (confirmed: boolean) => {
+        if (settled) return;
+        settled = true;
+        modal.classList.remove('active');
+        btnConfirm.removeEventListener('click', onConfirm);
+        btnCancel.removeEventListener('click', onCancel);
+        btnClose?.removeEventListener('click', onCancel);
+        modal.removeEventListener('click', onBackdropClick);
+        window.removeEventListener('keydown', onKeyDown, true);
+        resolve(confirmed);
+      };
+
+      const onConfirm = () => finish(true);
+      const onCancel = () => finish(false);
+      const onBackdropClick = (e: MouseEvent) => {
+        if (e.target === modal) {
+          finish(false);
+        }
+      };
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          finish(false);
+        }
+      };
+
+      btnConfirm.addEventListener('click', onConfirm);
+      btnCancel.addEventListener('click', onCancel);
+      btnClose?.addEventListener('click', onCancel);
+      modal.addEventListener('click', onBackdropClick);
+      window.addEventListener('keydown', onKeyDown, true);
+
+      modal.classList.add('active');
+      btnCancel.focus();
+    });
+  }
+
+  /**
+   * Discards all previous work and starts a fresh empty scene as on initial load.
+   */
+  public async newScene(options?: { skipConfirm?: boolean }): Promise<boolean> {
+    if (this.isAIGenerating) return false;
+
+    if (!options?.skipConfirm && this.hasSceneWorkToDiscard()) {
+      const confirmed = await this.confirmNewScene();
+      if (!confirmed) return false;
+    }
+
+    // Deactivate any exclusive 3D tool and reset tool-level scene state
+    this.deactivateOtherExclusiveTools(null);
+    (this.getToolByName('shader_studio') as any)?.resetState?.(this);
+    this.aiAgentUI.resetForNewScene();
+
+    // Reset core 3D scene, history, camera, document state, and controllers
+    this.service.newScene();
+
+    // Restore user-persisted workspace settings (grid, camera speed, clearColor, lighting, snap)
+    this.loadSettingsFromStorage();
+    this.syncSettingsUI();
+
+    // Sync toolbar gizmo buttons back to default Translate mode
+    this.getElement('btnGizmoTranslate')?.classList.add('active');
+    this.getElement('btnGizmoRotate')?.classList.remove('active');
+    this.getElement('btnGizmoScale')?.classList.remove('active');
+    this.getElement('btnGizmoBounds')?.classList.remove('active');
+
+    // Refresh all UI panels and document chrome
+    this.updateDocumentTitleUI(this.service.getSceneName(), false);
+    this.updatePanelButtonStates();
+    this.updateViewportShadingMenuState();
+    this.updateOutliner();
+    this.updateSceneGUI();
+    this.updateMeshGUI();
+    this.updateMaterialGUI();
+    this.renderEmbeddedTextures();
+
+    this.adapter.onNewScene?.(this);
+    this.focusCanvasIfIdle();
+    this.showToast('Started a new scene.', 'info');
+    return true;
   }
 
   public initDocumentTitleControl(): void {

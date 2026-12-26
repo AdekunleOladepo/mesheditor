@@ -34,6 +34,15 @@
             <span class="dropdown-arrow"><i class="app-icon arrow-icon" data-lucide="chevron-down"></i></span>
           </button>
           <div class="dropdown-menu" id="menuFile">
+            <button
+              class="dropdown-item"
+              id="btnNewScene"
+              title="Discard all current work and start a fresh empty scene"
+            >
+              <span class="btn-icon"><i class="app-icon" data-lucide="file-plus-2"></i></span>
+              <span class="btn-label">New Scene</span>
+            </button>
+            <div class="dropdown-divider"></div>
             <button class="dropdown-item" id="btnOpenModel" title="Open 3D Model or scene from disk, replacing the current scene (.glb, .gltf, .obj, .stl, .dae, .babylon)">
               <span class="btn-icon"><i class="app-icon" data-lucide="folder-open"></i></span>
               <span class="btn-label">Open...</span>
@@ -2009,6 +2018,31 @@
           <button type="button" class="tool-btn btn-primary" id="btnSettingsDone">Done</button>
         </div>
       </dialog>
+
+      <!-- New Scene Confirmation Modal -->
+      <div id="newSceneConfirmModal" role="dialog" aria-modal="true" aria-labelledby="newSceneConfirmTitle">
+        <div class="modal-content new-scene-modal-content">
+          <div class="modal-header">
+            <h3 id="newSceneConfirmTitle"><i class="app-icon" data-lucide="file-plus-2"></i> Start New Scene?</h3>
+            <button type="button" class="dialog-btn btn-close" id="btnCloseNewSceneConfirm" title="Close">
+              <i class="app-icon" data-lucide="x"></i>
+            </button>
+          </div>
+          <div class="modal-body new-scene-modal-body">
+            <p class="new-scene-warning-text">
+              All unsaved changes, meshes, animations, shaders, and AI chat history in the current scene will be
+              discarded. This resets the workspace to a fresh empty scene and cannot be undone.
+            </p>
+          </div>
+          <div class="modal-footer export-modal-footer">
+            <button type="button" class="tool-btn" id="btnCancelNewScene">Cancel</button>
+            <button type="button" class="tool-btn btn-danger-confirm" id="btnConfirmNewScene">
+              <span class="btn-icon"><i class="app-icon" data-lucide="file-plus-2"></i></span>
+              <span class="btn-label">New Scene</span>
+            </button>
+          </div>
+        </div>
+      </div>
 
       <!-- Export Modal Dialog -->
       <div id="exportModal">

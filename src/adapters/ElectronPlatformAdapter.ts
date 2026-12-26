@@ -99,6 +99,9 @@ export class ElectronPlatformAdapter implements MeshEditorPlatformAdapter {
     // Listen to native OS Menu Bar commands (macOS / Windows / Linux)
     this.unsubscribeMenu = this.bridge.onMenuCommand(async (command: string) => {
       switch (command) {
+        case 'file:new':
+          await app.newScene();
+          break;
         case 'file:open':
           await app.triggerOpenModel();
           break;
@@ -350,6 +353,13 @@ export class ElectronPlatformAdapter implements MeshEditorPlatformAdapter {
 
   public onModelLoaded(filename: string, _app: MeshEditorApp): void {
     this.bridge?.setWindowTitle?.(`${filename} — Mesh Editor`);
+    this.bridge?.setDocumentEdited?.(false);
+  }
+
+  public onNewScene(_app: MeshEditorApp): void {
+    this.currentFilePath = undefined;
+    this.bridge?.setRepresentedFilename?.('');
+    this.bridge?.setWindowTitle?.('Mesh Editor');
     this.bridge?.setDocumentEdited?.(false);
   }
 
