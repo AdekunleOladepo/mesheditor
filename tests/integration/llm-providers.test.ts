@@ -1008,68 +1008,131 @@ describe('Multi-Protocol LLM Integrations & Settings UI Clarity', () => {
       const endpointSummary = container.querySelector('#aiEndpointSummaryText') as HTMLElement;
       expect(endpointSummary?.textContent).toBe('Codex - auto');
 
-      // Verify runCodexChatCompletion passes read-only sandbox, skip-git-repo-check, --image, --output-last-message, stdin prompt, and forwards API key
+      // Verify runCodexChatCompletion passes read-only sandbox, skip-git-repo-check, --image, --output-last-message, stdin prompt, and forwards OpenAI API key when not signed in via ChatGPT
+      const os = require('os');
+      const path = require('path');
+      const emptyCodexHome = fs.mkdtempSync(path.join(os.tmpdir(), 'mesheditor-codex-empty-'));
       const bridge = require('../../scripts/local-ai-bridge.js');
       let capturedArgs: string[] = [];
       let capturedEnv: Record<string, string> = {};
       let capturedStdin = '';
-      const bridgeRes = await bridge.runCodexChatCompletion(
-        {
-          model: 'gpt-5.3-codex',
-          reasoning_effort: 'high',
-          messages: [
-            {
-              role: 'user',
-              content: [
-                { type: 'text', text: 'Build a medieval shield from this reference' },
-                {
-                  type: 'image_url',
-                  image_url: {
-                    url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      let bridgeRes: any;
+      try {
+        bridgeRes = await bridge.runCodexChatCompletion(
+          {
+            model: 'gpt-5.3-codex',
+            reasoning_effort: 'high',
+            messages: [
+              {
+                role: 'user',
+                content: [
+                  { type: 'text', text: 'Build a medieval shield from this reference' },
+                  {
+                    type: 'image_url',
+                    image_url: {
+                      url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+                    },
                   },
-                },
-              ],
-            },
-          ],
-          tools: [
-            {
-              type: 'function',
-              function: { name: 'modeler_create_primitive', description: 'Create primitive', parameters: {} },
-            },
-          ],
-        },
-        'Bearer sk-codex-test-key',
-        {
-          commandOverride: { bin: 'codex', prefixArgs: [] },
-          retryDelaysMs: [0],
-          execFn: async (_bin: string, args: string[], opts: any) => {
-            capturedArgs = args;
-            capturedEnv = opts.env || {};
-            capturedStdin = opts.stdinText || '';
-            const outIdx = args.indexOf('--output-last-message');
-            if (outIdx >= 0 && args[outIdx + 1]) {
-              fs.writeFileSync(
-                args[outIdx + 1],
-                JSON.stringify({
-                  content: 'Building shield.',
-                  tool_calls: [{ name: 'modeler_create_primitive', arguments: { shape: 'Cylinder', name: 'Codex_Shield' } }],
-                })
-              );
-            }
-            return {
-              code: 0,
-              stdout: [
-                JSON.stringify({ type: 'thread.started', thread_id: 'thr_codex_123' }),
-                JSON.stringify({
-                  type: 'turn.completed',
-                  usage: { input_tokens: 900, cached_input_tokens: 200, output_tokens: 150 },
-                }),
-              ].join('\n'),
-              stderr: '',
-            };
+                ],
+              },
+            ],
+            tools: [
+              {
+                type: 'function',
+                function: { name: 'modeler_create_primitive', description: 'Create primitive', parameters: {} },
+              },
+            ],
           },
-        }
-      );
+          'Bearer sk-codex-test-key',
+          {
+            codexHomeDir: emptyCodexHome,
+            commandOverride: { bin: 'codex', prefixArgs: [] },
+            retryDelaysMs: [0],
+            execFn: async (_bin: string, args: string[], opts: any) => {
+              capturedArgs = args;
+              capturedEnv = opts.env || {};
+              capturedStdin = opts.stdinText || '';
+              const outIdx = args.indexOf('--output-last-message');
+              if (outIdx >= 0 && args[outIdx + 1]) {
+                fs.writeFileSync(
+                  args[outIdx + 1],
+                  JSON.stringify({
+                    content: 'Building shield.',
+                    tool_calls: [{ name: 'modeler_create_primitive', arguments: { shape: 'Cylinder', name: 'Codex_Shield' } }],
+                  })
+                );
+              }
+              return {
+                code: 0,
+                stdout: [
+                  JSON.stringify({ type: 'thread.started', thread_id: 'thr_codex_123' }),
+                  JSON.stringify({
+                    type: 'turn.completed',
+                    usage: { input_tokens: 900, cached_input_tokens: 200, output_tokens: 150 },
+                  }),
+                ].join('\n'),
+                stderr: '',
+              };
+            },
+          }
+        );
+
+        // Verify non-OpenAI leftover keys (e.g. Gemini AIza...) are NEVER forwarded to Codex CLI
+        let leftoverKeyEnv: Record<string, string> = {};
+        await bridge.runCodexChatCompletion(
+          { model: 'auto', messages: [{ role: 'user', content: 'Hi' }] },
+          'Bearer AIzaSyLeftoverGeminiKey',
+          {
+            codexHomeDir: emptyCodexHome,
+            commandOverride: { bin: 'codex', prefixArgs: [] },
+            retryDelaysMs: [0],
+            execFn: async (_bin: string, _args: string[], opts: any) => {
+              leftoverKeyEnv = opts.env || {};
+              return {
+                code: 0,
+                stdout: JSON.stringify({
+                  type: 'item.completed',
+                  item: { type: 'agent_message', text: JSON.stringify({ content: 'OK', tool_calls: [] }) },
+                }),
+                stderr: '',
+              };
+            },
+          }
+        );
+        expect(leftoverKeyEnv.CODEX_API_KEY).toBeUndefined();
+        expect(leftoverKeyEnv.OPENAI_API_KEY).toBeUndefined();
+
+        // Verify active ChatGPT subscription login in auth.json takes precedence even if an sk-... Bearer key is present
+        fs.writeFileSync(
+          path.join(emptyCodexHome, 'auth.json'),
+          JSON.stringify({ auth_mode: 'chatgpt', tokens: { access_token: 'chatgpt_tok' } })
+        );
+        let chatGptPrefEnv: Record<string, string> = {};
+        await bridge.runCodexChatCompletion(
+          { model: 'auto', messages: [{ role: 'user', content: 'Hi' }] },
+          'Bearer sk-old-openai-key',
+          {
+            codexHomeDir: emptyCodexHome,
+            commandOverride: { bin: 'codex', prefixArgs: [] },
+            retryDelaysMs: [0],
+            execFn: async (_bin: string, _args: string[], opts: any) => {
+              chatGptPrefEnv = opts.env || {};
+              return {
+                code: 0,
+                stdout: JSON.stringify({
+                  type: 'item.completed',
+                  item: { type: 'agent_message', text: JSON.stringify({ content: 'OK', tool_calls: [] }) },
+                }),
+                stderr: '',
+              };
+            },
+          }
+        );
+        expect(chatGptPrefEnv.CODEX_API_KEY).toBeUndefined();
+        expect(chatGptPrefEnv.OPENAI_API_KEY).toBeUndefined();
+      } finally {
+        fs.rmSync(emptyCodexHome, { recursive: true, force: true });
+      }
 
       expect(capturedArgs).toContain('exec');
       expect(capturedArgs).toContain('--skip-git-repo-check');
@@ -1148,7 +1211,7 @@ describe('Multi-Protocol LLM Integrations & Settings UI Clarity', () => {
         )
       ).rejects.toMatchObject({ statusCode: 401 });
 
-      // Verify standalone bridge exposes GET /api/codex/v1/models
+      // Verify standalone bridge exposes GET /api/codex/v1/models and GET /api/codex/v1/auth/status
       const server = bridge.startStandaloneBridgeServer(0, { silent: true });
       await new Promise<void>((resolve) => server.once('listening', () => resolve()));
       const port = (server.address() as any).port;
@@ -1172,9 +1235,222 @@ describe('Multi-Protocol LLM Integrations & Settings UI Clarity', () => {
         expect(modelsJson.body.object).toBe('list');
         expect(modelsJson.body.data.map((m: any) => m.id)).toContain('auto');
         expect(modelsJson.body.data.map((m: any) => m.id)).toContain('gpt-5.3-codex');
+
+        const authStatusJson = await new Promise<any>((resolve, reject) => {
+          http
+            .get(`http://127.0.0.1:${port}/api/codex/v1/auth/status`, (res: any) => {
+              let data = '';
+              res.on('data', (chunk: string) => (data += chunk));
+              res.on('end', () => {
+                try {
+                  resolve({ statusCode: res.statusCode, body: JSON.parse(data) });
+                } catch (e) {
+                  reject(e);
+                }
+              });
+            })
+            .on('error', reject);
+        });
+        expect(authStatusJson.statusCode).toBe(200);
+        expect(typeof authStatusJson.body.loggedIn).toBe('boolean');
+        expect(['installed', 'npx']).toContain(authStatusJson.body.installSource);
       } finally {
         await new Promise<void>((resolve) => server.close(() => resolve()));
       }
+    });
+
+    it('supports 1-click ChatGPT / OpenAI Codex sign-in, status inspection, and sign-out in bridge and Settings UI', async () => {
+      const fs = require('fs');
+      const os = require('os');
+      const path = require('path');
+      const { EventEmitter } = require('events');
+      const bridge = require('../../scripts/local-ai-bridge.js');
+
+      // 1. Test auth.json parsing (JWT email extraction + logout cleanup)
+      const tempCodexHome = fs.mkdtempSync(path.join(os.tmpdir(), 'mesheditor-codex-home-'));
+      try {
+        const jwtPayload = Buffer.from(JSON.stringify({ email: 'artist@example.com' })).toString('base64url');
+        fs.writeFileSync(
+          path.join(tempCodexHome, 'auth.json'),
+          JSON.stringify({
+            auth_mode: 'chatgpt',
+            tokens: { access_token: 'tok_abc', id_token: `hdr.${jwtPayload}.sig` },
+          })
+        );
+
+        const signedInStatus = await bridge.getCodexAuthStatus({
+          codexHomeDir: tempCodexHome,
+          commandOverride: { bin: 'npx', prefixArgs: ['--yes', '@openai/codex@latest'] },
+          npxAvailableOverride: true,
+        });
+        expect(signedInStatus.loggedIn).toBe(true);
+        expect(signedInStatus.method).toBe('chatgpt');
+        expect(signedInStatus.email).toBe('artist@example.com');
+        expect(signedInStatus.detail).toContain('artist@example.com');
+        expect(signedInStatus.installSource).toBe('npx');
+
+        // Sign out removes auth.json
+        const logoutRes = await bridge.runCodexLogout({
+          codexHomeDir: tempCodexHome,
+          commandOverride: { bin: 'npx', prefixArgs: ['--yes', '@openai/codex@latest'] },
+        });
+        expect(logoutRes.loggedOut).toBe(true);
+        expect(fs.existsSync(path.join(tempCodexHome, 'auth.json'))).toBe(false);
+
+        const loggedOutStatus = await bridge.getCodexAuthStatus({
+          codexHomeDir: tempCodexHome,
+          commandOverride: { bin: 'npx', prefixArgs: ['--yes', '@openai/codex@latest'] },
+          npxAvailableOverride: true,
+        });
+        expect(loggedOutStatus.loggedIn).toBe(false);
+        expect(loggedOutStatus.method).toBe('none');
+
+        // 2. Test startCodexLogin captures browser OAuth URL and cleans up when child exits
+        let spawnedCmd = '';
+        let spawnedArgs: string[] = [];
+        const fakeChild: any = new EventEmitter();
+        fakeChild.stdout = new EventEmitter();
+        fakeChild.stderr = new EventEmitter();
+        fakeChild.kill = () => {};
+
+        const loginPromise = bridge.startCodexLogin({
+          commandOverride: { bin: 'npx', prefixArgs: ['--yes', '@openai/codex@latest'] },
+          npxAvailableOverride: true,
+          initialWaitMs: 300,
+          spawnFn: (bin: string, args: string[]) => {
+            spawnedCmd = bin;
+            spawnedArgs = args;
+            setTimeout(() => {
+              fakeChild.stdout.emit(
+                'data',
+                Buffer.from('Open this link in your browser: https://auth.openai.com/oauth/authorize?client_id=codex\n')
+              );
+            }, 15);
+            return fakeChild;
+          },
+        });
+
+        const loginStart = await loginPromise;
+        expect(spawnedCmd).toBe('npx');
+        expect(spawnedArgs).toEqual(['--yes', '@openai/codex@latest', 'login']);
+        expect(loginStart.started).toBe(true);
+        expect(loginStart.loginInProgress).toBe(true);
+        expect(loginStart.loginUrl).toBe('https://auth.openai.com/oauth/authorize?client_id=codex');
+
+        // Simulate successful browser OAuth completion
+        fakeChild.emit('exit', 0);
+      } finally {
+        fs.rmSync(tempCodexHome, { recursive: true, force: true });
+      }
+
+      // 3. Test Settings -> AI contextual Codex Sign-In UI flow
+      app = new MeshEditorApp({ container, engine: new NullEngine() });
+      let mockSignedIn = false;
+      let mockLoginInProgress = false;
+      let loginCalls = 0;
+      let logoutCalls = 0;
+
+      app.service.aiAgent.customFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/api/codex/v1/auth/status')) {
+          return new Response(
+            JSON.stringify({
+              loggedIn: mockSignedIn,
+              method: mockSignedIn ? 'chatgpt' : 'none',
+              email: mockSignedIn ? 'creator@example.com' : null,
+              detail: mockSignedIn ? 'Signed in with ChatGPT (creator@example.com)' : 'Not signed in',
+              cliInstalled: false,
+              installSource: 'npx',
+              npxAvailable: true,
+              loginInProgress: mockLoginInProgress,
+              loginUrl: mockLoginInProgress ? 'https://auth.openai.com/authorize?test=1' : null,
+              loginError: null,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url.endsWith('/api/codex/v1/auth/login') && init?.method === 'POST') {
+          loginCalls++;
+          mockLoginInProgress = true;
+          return new Response(
+            JSON.stringify({
+              started: true,
+              loginInProgress: true,
+              loginUrl: 'https://auth.openai.com/authorize?test=1',
+              installSource: 'npx',
+              message: 'Starting OpenAI Codex via npx and opening ChatGPT sign-in in your browser...',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url.endsWith('/api/codex/v1/auth/logout') && init?.method === 'POST') {
+          logoutCalls++;
+          mockSignedIn = false;
+          mockLoginInProgress = false;
+          return new Response(JSON.stringify({ loggedOut: true, message: 'Signed out of OpenAI Codex.' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.endsWith('/api/codex/v1/models')) {
+          return new Response(
+            JSON.stringify({ object: 'list', data: [{ id: 'auto' }, { id: 'gpt-5.3-codex' }] }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }) as typeof fetch;
+
+      (container.querySelector('#btnSettings') as HTMLButtonElement).click();
+      (container.querySelector('#settingsTabBtnAI') as HTMLButtonElement).click();
+
+      const authBox = container.querySelector('#aiCodexAuthBox') as HTMLElement;
+      const statusText = container.querySelector('#aiCodexAuthStatusText') as HTMLElement;
+      const btnSignIn = container.querySelector('#btnCodexSignIn') as HTMLButtonElement;
+      const btnSignOut = container.querySelector('#btnCodexSignOut') as HTMLButtonElement;
+      const btnRefresh = container.querySelector('#btnCodexRefreshAuth') as HTMLButtonElement;
+      const linkRow = container.querySelector('#aiCodexAuthLinkRow') as HTMLElement;
+      const authLink = container.querySelector('#aiCodexAuthLink') as HTMLAnchorElement;
+
+      // Hidden for non-Codex presets
+      expect(authBox.style.display).toBe('none');
+
+      // Select Codex preset -> auth panel becomes visible and queries status
+      (container.querySelector('#aiPresetChips [data-preset="codex"]') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(authBox.style.display).toBe('flex');
+      expect(statusText.textContent).toContain('Not signed in');
+      expect(btnSignIn.style.display).not.toBe('none');
+      expect(btnSignIn.disabled).toBe(false);
+      expect(btnSignOut.style.display).toBe('none');
+
+      // Click "Sign in with ChatGPT" -> calls /auth/login and reveals clickable fallback OAuth link
+      btnSignIn.click();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(loginCalls).toBe(1);
+      expect(linkRow.style.display).toBe('flex');
+      expect(authLink.href).toBe('https://auth.openai.com/authorize?test=1');
+
+      // Complete sign-in and refresh -> switches to signed-in state with Sign Out button
+      mockSignedIn = true;
+      mockLoginInProgress = false;
+      btnRefresh.click();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(statusText.textContent).toContain('creator@example.com');
+      expect(btnSignIn.style.display).toBe('none');
+      expect(btnSignOut.style.display).toBe('inline-flex');
+      expect(linkRow.style.display).toBe('none');
+
+      // Click Sign Out -> calls /auth/logout and returns to signed-out state
+      btnSignOut.click();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(logoutCalls).toBe(1);
+      expect(btnSignOut.style.display).toBe('none');
+      expect(btnSignIn.style.display).toBe('inline-flex');
+
+      // Switching to Claude hides the Codex auth panel again
+      (container.querySelector('#aiPresetChips [data-preset="anthropic"]') as HTMLButtonElement).click();
+      expect(authBox.style.display).toBe('none');
     });
   });
 

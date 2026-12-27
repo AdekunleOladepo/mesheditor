@@ -5681,6 +5681,117 @@ progress.loading-spinner:indeterminate {
   color: var(--text-primary);
 }
 
+.ai-codex-auth-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 9px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.ai-codex-auth-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ai-codex-auth-status-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.ai-codex-auth-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--text-muted, #8b949e);
+}
+
+.ai-codex-auth-dot.is-signed-in {
+  background: #3fb950;
+  box-shadow: 0 0 0 2px rgba(63, 185, 80, 0.22);
+}
+
+.ai-codex-auth-dot.is-pending {
+  background: #d29922;
+  box-shadow: 0 0 0 2px rgba(210, 153, 34, 0.22);
+}
+
+.ai-codex-auth-dot.is-offline {
+  background: #f85149;
+  box-shadow: 0 0 0 2px rgba(248, 81, 73, 0.22);
+}
+
+.ai-codex-auth-text-col {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.ai-codex-auth-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ai-codex-auth-subtext {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--text-muted, #8b949e);
+  word-break: break-word;
+}
+
+.ai-codex-auth-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ai-codex-signin-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: color-mix(in srgb, var(--accent-color) 18%, transparent);
+  border-color: color-mix(in srgb, var(--accent-color) 48%, transparent);
+  color: var(--text-primary);
+}
+
+.ai-codex-signin-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-color) 28%, transparent);
+}
+
+.ai-codex-auth-link-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+}
+
+.ai-codex-auth-link-row a {
+  color: var(--accent-text, var(--accent-text-derived));
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.ai-codex-auth-link-hint {
+  color: var(--text-muted, #8b949e);
+  font-size: 10.5px;
+}
+
 .ai-key-req-badge {
   font-size: 10px;
   font-weight: 500;

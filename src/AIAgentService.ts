@@ -1260,6 +1260,89 @@ export class AIAgentService {
     return parseModelsResponse(protocol, json, url);
   }
 
+  private resolveCodexAuthEndpoint(pathSuffix: string, overrideBaseUrl?: string): string {
+    const raw = (overrideBaseUrl || this.config.baseUrl || '/api/codex/v1')
+      .trim()
+      .replace(/\/chat\/completions$/i, '')
+      .replace(/\/+$/, '');
+    const base = raw.toLowerCase().includes('/api/codex') ? raw : '/api/codex/v1';
+    return `${base}${pathSuffix}`;
+  }
+
+  /**
+   * Queries the local Codex Bridge for OpenAI Codex CLI sign-in status.
+   */
+  public async getCodexAuthStatus(overrideBaseUrl?: string): Promise<{
+    loggedIn: boolean;
+    method: 'chatgpt' | 'api_key' | 'none';
+    email?: string | null;
+    detail: string;
+    cliInstalled: boolean;
+    installSource: 'installed' | 'npx';
+    npxAvailable: boolean;
+    loginInProgress: boolean;
+    loginUrl?: string | null;
+    deviceCode?: string | null;
+    loginError?: string | null;
+  }> {
+    const url = this.resolveCodexAuthEndpoint('/auth/status', overrideBaseUrl);
+    const fetchFn = this.customFetch || globalThis.fetch.bind(globalThis);
+    const res = await this.fetchWithEndpointProxy(fetchFn, url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`HTTP ${res.status}: ${extractProtocolErrorMessage(errText, res.statusText)}`);
+    }
+    return await res.json();
+  }
+
+  /**
+   * Starts the official OpenAI Codex browser OAuth flow (`codex login` or `npx @openai/codex@latest login`)
+   * via the local Codex Bridge.
+   */
+  public async startCodexLogin(overrideBaseUrl?: string): Promise<{
+    started: boolean;
+    alreadyInProgress?: boolean;
+    loginInProgress: boolean;
+    loginUrl?: string | null;
+    deviceCode?: string | null;
+    installSource?: 'installed' | 'npx';
+    message: string;
+  }> {
+    const url = this.resolveCodexAuthEndpoint('/auth/login', overrideBaseUrl);
+    const fetchFn = this.customFetch || globalThis.fetch.bind(globalThis);
+    const res = await this.fetchWithEndpointProxy(fetchFn, url, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(extractProtocolErrorMessage(errText, res.statusText || `HTTP ${res.status}`));
+    }
+    return await res.json();
+  }
+
+  /**
+   * Signs out of the local OpenAI Codex CLI session via the local Codex Bridge.
+   */
+  public async logoutCodex(overrideBaseUrl?: string): Promise<{ loggedOut: boolean; message: string }> {
+    const url = this.resolveCodexAuthEndpoint('/auth/logout', overrideBaseUrl);
+    const fetchFn = this.customFetch || globalThis.fetch.bind(globalThis);
+    const res = await this.fetchWithEndpointProxy(fetchFn, url, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(extractProtocolErrorMessage(errText, res.statusText || `HTTP ${res.status}`));
+    }
+    return await res.json();
+  }
+
   /**
    * Tests connectivity, authentication, and model availability against the configured
    * LLM endpoint across all supported protocols using a minimal prompt.

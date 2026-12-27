@@ -733,11 +733,19 @@ export function buildProtocolHeaders(
     case 'ollama_native':
     case 'openai_responses':
     case 'openai':
-    default:
-      if (apiKey) {
+    default: {
+      const lowerUrl = (cfg.baseUrl || '').toLowerCase();
+      if (lowerUrl.includes('/api/codex')) {
+        // Avoid sending leftover non-OpenAI keys (e.g. Gemini AIza..., Anthropic sk-ant-..., GitHub PATs)
+        // to the local Codex Bridge, where they would interfere with ChatGPT subscription auth.
+        if (apiKey && /^sk-(?!ant-|or-)/i.test(apiKey)) {
+          headers['Authorization'] = `Bearer ${apiKey}`;
+        }
+      } else if (apiKey) {
         headers['Authorization'] = `Bearer ${apiKey}`;
       }
       break;
+    }
   }
 
   return headers;

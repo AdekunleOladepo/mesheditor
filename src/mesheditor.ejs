@@ -1436,6 +1436,34 @@
                     </div>
                   </div>
 
+                  <!-- Contextual OpenAI Codex Account Sign-In Panel (shown when Codex Bridge is active) -->
+                  <div id="aiCodexAuthBox" class="ai-codex-auth-box" style="display: none;" role="region" aria-label="OpenAI Codex Account">
+                    <div class="ai-codex-auth-row">
+                      <div class="ai-codex-auth-status-group">
+                        <span id="aiCodexAuthDot" class="ai-codex-auth-dot" aria-hidden="true"></span>
+                        <div class="ai-codex-auth-text-col">
+                          <span id="aiCodexAuthTitle" class="ai-codex-auth-title">OpenAI Codex Account</span>
+                          <span id="aiCodexAuthStatusText" class="ai-codex-auth-subtext">Checking local Codex bridge status...</span>
+                        </div>
+                      </div>
+                      <div class="ai-codex-auth-actions">
+                        <button type="button" class="ai-chip-btn ai-codex-signin-btn" id="btnCodexSignIn" title="Sign in with your ChatGPT Plus, Pro, or Team subscription in the browser">
+                          <i class="app-icon" data-lucide="log-in"></i> Sign in with ChatGPT
+                        </button>
+                        <button type="button" class="ai-chip-btn" id="btnCodexSignOut" style="display: none;" title="Sign out of your local OpenAI Codex session">
+                          <i class="app-icon" data-lucide="log-out"></i> Sign Out
+                        </button>
+                        <button type="button" class="ai-icon-btn" id="btnCodexRefreshAuth" title="Refresh OpenAI Codex sign-in status" aria-label="Refresh OpenAI Codex sign-in status">
+                          <i class="app-icon" data-lucide="refresh-cw"></i>
+                        </button>
+                      </div>
+                    </div>
+                    <div id="aiCodexAuthLinkRow" class="ai-codex-auth-link-row" style="display: none;">
+                      <a id="aiCodexAuthLink" href="#" target="_blank" rel="noopener noreferrer">Open ChatGPT Sign-In Page</a>
+                      <span class="ai-codex-auth-link-hint">Complete sign-in in your browser; Mesh Editor updates automatically.</span>
+                    </div>
+                  </div>
+
                   <div class="settings-ai-grid">
                     <div class="ai-form-group">
                       <label for="aiEndpointUrlInput">Base URL</label>

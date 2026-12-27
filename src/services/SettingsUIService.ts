@@ -95,8 +95,16 @@ export class SettingsUIService {
   private hasCustomUIText: boolean = false;
   private hasCustomUIAccent: boolean = false;
   private hasCustomUIAccentText: boolean = false;
+  private codexAuthPollTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(private readonly app: MeshEditorAppHost) {}
+
+  private stopCodexAuthPolling(): void {
+    if (this.codexAuthPollTimer !== null) {
+      clearInterval(this.codexAuthPollTimer);
+      this.codexAuthPollTimer = null;
+    }
+  }
 
   private normalizeHexColor(value: string, fallback: string): string {
     const trimmed = value.trim();
@@ -788,6 +796,7 @@ export class SettingsUIService {
   }
 
   public closeSettingsModal(): void {
+    this.stopCodexAuthPolling();
     const settingsModal = this.app.getElement<HTMLDialogElement>('settingsModal');
     if (!settingsModal) return;
     settingsModal.classList.remove('tour-non-modal');
@@ -1184,6 +1193,229 @@ export class SettingsUIService {
       });
     };
 
+    // Contextual OpenAI Codex CLI Account Sign-In panel
+    const codexAuthBox = this.app.getElement<HTMLElement>('aiCodexAuthBox');
+    const codexAuthDot = this.app.getElement<HTMLElement>('aiCodexAuthDot');
+    const codexAuthStatusText = this.app.getElement<HTMLElement>('aiCodexAuthStatusText');
+    const btnCodexSignIn = this.app.getElement<HTMLButtonElement>('btnCodexSignIn');
+    const btnCodexSignOut = this.app.getElement<HTMLButtonElement>('btnCodexSignOut');
+    const btnCodexRefreshAuth = this.app.getElement<HTMLButtonElement>('btnCodexRefreshAuth');
+    const codexAuthLinkRow = this.app.getElement<HTMLElement>('aiCodexAuthLinkRow');
+    const codexAuthLink = this.app.getElement<HTMLAnchorElement>('aiCodexAuthLink');
+    let codexAuthRequestSeq = 0;
+
+    const updateCodexAuthLink = (loginUrl?: string | null) => {
+      if (!codexAuthLinkRow || !codexAuthLink) return;
+      if (loginUrl && /^https?:\/\//i.test(loginUrl)) {
+        codexAuthLink.href = loginUrl;
+        codexAuthLinkRow.style.display = 'flex';
+      } else {
+        codexAuthLink.removeAttribute('href');
+        codexAuthLinkRow.style.display = 'none';
+      }
+    };
+
+    const setCodexDotState = (state: 'signed-in' | 'pending' | 'offline' | 'idle') => {
+      if (!codexAuthDot) return;
+      codexAuthDot.classList.toggle('is-signed-in', state === 'signed-in');
+      codexAuthDot.classList.toggle('is-pending', state === 'pending');
+      codexAuthDot.classList.toggle('is-offline', state === 'offline');
+    };
+
+    const refreshCodexAuthStatus = async (opts?: { notifyOnSignIn?: boolean }): Promise<boolean> => {
+      const cfg = this.app.service.aiAgent.getConfig();
+      if (!(cfg.baseUrl || '').toLowerCase().includes('/api/codex')) {
+        return false;
+      }
+      const reqId = ++codexAuthRequestSeq;
+      if (btnCodexRefreshAuth) btnCodexRefreshAuth.disabled = true;
+      try {
+        const status = await this.app.service.aiAgent.getCodexAuthStatus(cfg.baseUrl);
+        if (reqId !== codexAuthRequestSeq) return status.loggedIn;
+
+        if (status.loggedIn) {
+          this.stopCodexAuthPolling();
+          setCodexDotState('signed-in');
+          const cliNote = status.cliInstalled ? '' : ' (via npx)';
+          const keyNote =
+            status.method === 'chatgpt' && (cfg.apiKey || '').trim()
+              ? ' — using ChatGPT subscription (saved API Key is ignored)'
+              : '';
+          if (codexAuthStatusText) {
+            codexAuthStatusText.textContent = `${status.detail}${cliNote}${keyNote}`;
+          }
+          if (btnCodexSignIn) {
+            btnCodexSignIn.style.display = 'none';
+            btnCodexSignIn.disabled = false;
+          }
+          if (btnCodexSignOut) {
+            btnCodexSignOut.style.display = 'inline-flex';
+            btnCodexSignOut.disabled = false;
+          }
+          updateCodexAuthLink(null);
+          if (opts?.notifyOnSignIn) {
+            this.setSettingsInlineFeedback(
+              'aiEndpointFeedback',
+              `${status.detail}. Ready to use Codex Bridge.`,
+              'success'
+            );
+            this.app.refreshAIEndpointBadge();
+            this.app.service.aiAgent
+              .fetchAvailableModels({ protocol: 'openai', baseUrl: cfg.baseUrl })
+              .then((models) => {
+                if (models.length > 0) populateModelSelect(models);
+              })
+              .catch(() => {});
+          }
+          return true;
+        }
+
+        if (status.loginInProgress) {
+          setCodexDotState('pending');
+          if (codexAuthStatusText) {
+            codexAuthStatusText.textContent =
+              status.installSource === 'npx'
+                ? 'Starting OpenAI Codex via npx and waiting for ChatGPT sign-in in your browser...'
+                : 'Waiting for ChatGPT sign-in in your browser...';
+          }
+          if (btnCodexSignIn) {
+            btnCodexSignIn.style.display = 'inline-flex';
+            btnCodexSignIn.disabled = true;
+          }
+          if (btnCodexSignOut) btnCodexSignOut.style.display = 'none';
+          updateCodexAuthLink(status.loginUrl);
+          return false;
+        }
+
+        if (status.loginError) {
+          this.stopCodexAuthPolling();
+          setCodexDotState('offline');
+          if (codexAuthStatusText) {
+            codexAuthStatusText.textContent = `Sign-in failed: ${status.loginError}`;
+          }
+          if (btnCodexSignIn) {
+            btnCodexSignIn.style.display = 'inline-flex';
+            btnCodexSignIn.disabled = false;
+          }
+          if (btnCodexSignOut) btnCodexSignOut.style.display = 'none';
+          updateCodexAuthLink(null);
+          return false;
+        }
+
+        setCodexDotState('idle');
+        if (!status.cliInstalled && !status.npxAvailable) {
+          if (codexAuthStatusText) {
+            codexAuthStatusText.textContent =
+              'OpenAI Codex CLI and Node.js (npx) were not found. Install Node.js or run `npm install -g @openai/codex`.';
+          }
+          if (btnCodexSignIn) {
+            btnCodexSignIn.style.display = 'inline-flex';
+            btnCodexSignIn.disabled = true;
+          }
+        } else {
+          if (codexAuthStatusText) {
+            codexAuthStatusText.textContent = status.cliInstalled
+              ? 'Not signed in. Click "Sign in with ChatGPT" to connect your ChatGPT Plus/Pro/Team subscription.'
+              : 'Not signed in. Click "Sign in with ChatGPT" (runs OpenAI Codex automatically via npx — no manual install needed).';
+          }
+          if (btnCodexSignIn) {
+            btnCodexSignIn.style.display = 'inline-flex';
+            btnCodexSignIn.disabled = false;
+          }
+        }
+        if (btnCodexSignOut) btnCodexSignOut.style.display = 'none';
+        updateCodexAuthLink(null);
+        return false;
+      } catch {
+        if (reqId !== codexAuthRequestSeq) return false;
+        this.stopCodexAuthPolling();
+        setCodexDotState('offline');
+        if (codexAuthStatusText) {
+          codexAuthStatusText.textContent =
+            'Local AI Bridge is not running. Start it with `npm run ai:bridge` or use the Mesh Editor Desktop app.';
+        }
+        if (btnCodexSignIn) {
+          btnCodexSignIn.style.display = 'inline-flex';
+          btnCodexSignIn.disabled = true;
+        }
+        if (btnCodexSignOut) btnCodexSignOut.style.display = 'none';
+        updateCodexAuthLink(null);
+        return false;
+      } finally {
+        if (btnCodexRefreshAuth) btnCodexRefreshAuth.disabled = false;
+      }
+    };
+
+    const startCodexAuthPolling = () => {
+      this.stopCodexAuthPolling();
+      let polls = 0;
+      const maxPolls = 90; // 3 minutes at 2s intervals
+      this.codexAuthPollTimer = setInterval(async () => {
+        polls += 1;
+        if (polls > maxPolls) {
+          this.stopCodexAuthPolling();
+          if (btnCodexSignIn) btnCodexSignIn.disabled = false;
+          return;
+        }
+        const signedIn = await refreshCodexAuthStatus({ notifyOnSignIn: true });
+        if (signedIn) {
+          this.stopCodexAuthPolling();
+        }
+      }, 2000);
+    };
+
+    btnCodexSignIn?.addEventListener('click', async () => {
+      const cfg = this.app.service.aiAgent.getConfig();
+      if (btnCodexSignIn) btnCodexSignIn.disabled = true;
+      setCodexDotState('pending');
+      if (codexAuthStatusText) {
+        codexAuthStatusText.textContent = 'Opening ChatGPT sign-in in your browser...';
+      }
+      this.setSettingsInlineFeedback(
+        'aiEndpointFeedback',
+        'Opening OpenAI ChatGPT sign-in in your browser...',
+        'info'
+      );
+      try {
+        const res = await this.app.service.aiAgent.startCodexLogin(cfg.baseUrl);
+        if (codexAuthStatusText) {
+          codexAuthStatusText.textContent = res.message || 'Complete sign-in in your browser...';
+        }
+        updateCodexAuthLink(res.loginUrl);
+        if (res.loginInProgress) {
+          startCodexAuthPolling();
+        } else {
+          await refreshCodexAuthStatus({ notifyOnSignIn: true });
+        }
+      } catch (err: any) {
+        setCodexDotState('offline');
+        const msg = err?.message || 'Failed to start OpenAI Codex sign-in.';
+        if (codexAuthStatusText) codexAuthStatusText.textContent = msg;
+        if (btnCodexSignIn) btnCodexSignIn.disabled = false;
+        this.setSettingsInlineFeedback('aiEndpointFeedback', msg, 'warning');
+      }
+    });
+
+    btnCodexSignOut?.addEventListener('click', async () => {
+      const cfg = this.app.service.aiAgent.getConfig();
+      this.stopCodexAuthPolling();
+      if (btnCodexSignOut) btnCodexSignOut.disabled = true;
+      try {
+        await this.app.service.aiAgent.logoutCodex(cfg.baseUrl);
+        this.setSettingsInlineFeedback('aiEndpointFeedback', 'Signed out of OpenAI Codex.', 'info');
+        await refreshCodexAuthStatus();
+      } catch (err: any) {
+        const msg = err?.message || 'Failed to sign out of OpenAI Codex.';
+        this.setSettingsInlineFeedback('aiEndpointFeedback', msg, 'warning');
+      } finally {
+        if (btnCodexSignOut) btnCodexSignOut.disabled = false;
+      }
+    });
+
+    btnCodexRefreshAuth?.addEventListener('click', () => {
+      void refreshCodexAuthStatus({ notifyOnSignIn: true });
+    });
+
     const readProtocolOverridesFromDOM = () => {
       const protocol = (protocolSelect?.value || resolveProtocol(this.app.service.aiAgent.getConfig())) as AIAgentProtocol;
       const baseUrl = endpointInput?.value.trim() || '';
@@ -1250,9 +1482,10 @@ export class SettingsUIService {
       }
 
       const lowerUrl = (cfg.baseUrl || '').toLowerCase();
+      const isCodexEndpoint = lowerUrl.includes('/api/codex');
       const isLocalEndpoint =
         lowerUrl.includes('/api/antigravity') ||
-        lowerUrl.includes('/api/codex') ||
+        isCodexEndpoint ||
         lowerUrl.includes('/api/copilot') ||
         lowerUrl.includes('/api/cli') ||
         lowerUrl.includes('localhost') ||
@@ -1262,6 +1495,15 @@ export class SettingsUIService {
       if (apiKeyReqBadge) {
         apiKeyReqBadge.textContent = keyRequired ? 'Required' : 'Optional (local / bridge)';
         apiKeyReqBadge.classList.toggle('is-required', keyRequired);
+      }
+
+      if (codexAuthBox) {
+        codexAuthBox.style.display = isCodexEndpoint ? 'flex' : 'none';
+        if (isCodexEndpoint) {
+          void refreshCodexAuthStatus();
+        } else {
+          this.stopCodexAuthPolling();
+        }
       }
 
       // Contextual protocol-specific options panel

@@ -1592,6 +1592,13 @@ function isTransientCodexError(err, stdout = '', stderr = '') {
   return TRANSIENT_CODEX_ERROR_PATTERN.test(combined);
 }
 
+function isLikelyOpenAIApiKey(token) {
+  const raw = String(token || '').trim();
+  if (!raw) return false;
+  // Accept OpenAI API keys (sk-..., sk-proj-..., sk-svcacct-...), reject Anthropic (sk-ant-), OpenRouter (sk-or-), Gemini (AIza...), GitHub PATs, etc.
+  return /^sk-(?!ant-|or-)/i.test(raw);
+}
+
 /**
  * Normalizes error messages from OpenAI Codex CLI into a clear human-readable string and HTTP status code.
  */
@@ -1600,20 +1607,20 @@ function extractCodexErrorDetails(err, stdout, stderr, code) {
   let statusCode = 500;
   let message = err?.message || 'Unknown Codex bridge error';
 
-  if (/rate[_ ]limit|quota|usage limit|too many requests|429/i.test(combined)) {
+  if (/rate[_ ]limit|quota|usage limit|too many requests|(?:status|code|http)\s*[:=]?\s*429\b/i.test(combined)) {
     statusCode = 429;
     message = err?.message || 'OpenAI Codex rate limit or usage quota reached. Please retry shortly or switch model/endpoint.';
   } else if (/timed out/i.test(combined)) {
     statusCode = 504;
     message = 'OpenAI Codex CLI timed out after 10m. Please retry or choose a lighter model.';
   } else if (
-    /not logged in|authentication|unauthorized|invalid[_ ]api[_ ]key|401|missing .*api.?key|login required|sign in/i.test(
+    /not logged in|authentication failed|unauthorized|invalid[_ ]api[_ ]key|incorrect api key|(?:status|code|http)\s*[:=]?\s*401\b|\b401\s+unauthorized\b|missing .*api.?key|login required/i.test(
       combined
     )
   ) {
     statusCode = 401;
     message =
-      'OpenAI Codex CLI authentication failed or missing. Run `codex login` in your terminal (ChatGPT Plus/Pro) or paste an OpenAI API key in Settings -> AI.';
+      'OpenAI Codex CLI authentication failed or missing. Click "Sign in with ChatGPT" in Settings -> AI (or run `codex login`), or paste a valid OpenAI API key.';
   } else if (/ENOENT|command not found|not recognized as an internal or external command/i.test(combined)) {
     statusCode = 500;
     message =
@@ -1641,6 +1648,8 @@ async function runCodexChatCompletion(body, authHeader = '', options = {}) {
   const execFn = options.execFn || execProcess;
   const retryDelaysMs = Array.isArray(options.retryDelaysMs) ? options.retryDelaysMs : [350, 900];
   const bearerToken = extractBearerToken(authHeader);
+  const authFileStatus = readCodexAuthFileStatus(options.codexHomeDir);
+  const hasChatGptSubscriptionLogin = authFileStatus.loggedIn && authFileStatus.method === 'chatgpt';
   const reasoningEffort = String(body?.reasoning_effort || body?.reasoning?.effort || '').trim().toLowerCase();
 
   const outputMessageFile = path.join(
@@ -1654,6 +1663,8 @@ async function runCodexChatCompletion(body, authHeader = '', options = {}) {
     '--skip-git-repo-check',
     '--sandbox',
     'read-only',
+    '-c',
+    'approval_policy="never"',
     '--json',
     '--output-last-message',
     outputMessageFile,
@@ -1669,7 +1680,10 @@ async function runCodexChatCompletion(body, authHeader = '', options = {}) {
   }
   baseArgs.push('-');
 
-  const envOverrides = bearerToken
+  // Prefer an active ChatGPT subscription login (`~/.codex/auth.json`) over any leftover
+  // Authorization header from another provider in Settings -> AI, and only forward valid OpenAI `sk-...` keys.
+  const shouldForwardApiKey = !hasChatGptSubscriptionLogin && isLikelyOpenAIApiKey(bearerToken);
+  const envOverrides = shouldForwardApiKey
     ? {
         CODEX_API_KEY: bearerToken,
         OPENAI_API_KEY: bearerToken,
@@ -1825,6 +1839,343 @@ async function runCodexChatCompletion(body, authHeader = '', options = {}) {
   }
 }
 
+const activeCodexLoginState = {
+  inProgress: false,
+  startedAt: 0,
+  loginUrl: null,
+  deviceCode: null,
+  error: null,
+  child: null,
+  timeoutTimer: null,
+};
+
+function getCodexHomeDir(overrideDir) {
+  if (overrideDir) return overrideDir;
+  return process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+}
+
+function decodeJwtEmail(token) {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length < 2) return null;
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    const payload = JSON.parse(Buffer.from(padded, 'base64').toString('utf8'));
+    if (typeof payload?.email === 'string' && payload.email.trim()) {
+      return payload.email.trim();
+    }
+    const profileEmail = payload?.['https://api.openai.com/profile']?.email;
+    if (typeof profileEmail === 'string' && profileEmail.trim()) {
+      return profileEmail.trim();
+    }
+  } catch {
+    // ignore malformed JWT
+  }
+  return null;
+}
+
+/**
+ * Fast, zero-subprocess inspection of `~/.codex/auth.json`.
+ */
+function readCodexAuthFileStatus(codexHomeDir) {
+  const authPath = path.join(getCodexHomeDir(codexHomeDir), 'auth.json');
+  try {
+    if (!fs.existsSync(authPath)) {
+      return { loggedIn: false, method: 'none', email: null, detail: 'Not signed in' };
+    }
+    const raw = JSON.parse(fs.readFileSync(authPath, 'utf8'));
+    if (raw && typeof raw === 'object') {
+      const tokens = raw.tokens && typeof raw.tokens === 'object' ? raw.tokens : null;
+      const hasChatGptTokens = Boolean(
+        tokens && (tokens.access_token || tokens.id_token || tokens.refresh_token)
+      );
+      if (hasChatGptTokens || raw.auth_mode === 'chatgpt') {
+        const email = decodeJwtEmail(tokens?.id_token) || decodeJwtEmail(tokens?.access_token);
+        return {
+          loggedIn: true,
+          method: 'chatgpt',
+          email,
+          detail: email
+            ? `Signed in with ChatGPT (${email})`
+            : 'Signed in with ChatGPT subscription',
+        };
+      }
+      if (typeof raw.OPENAI_API_KEY === 'string' && raw.OPENAI_API_KEY.trim()) {
+        return {
+          loggedIn: true,
+          method: 'api_key',
+          email: null,
+          detail: 'Signed in with OpenAI API key',
+        };
+      }
+    }
+  } catch {
+    // ignore unreadable auth.json
+  }
+  return { loggedIn: false, method: 'none', email: null, detail: 'Not signed in' };
+}
+
+function clearActiveCodexLoginProcess() {
+  if (activeCodexLoginState.timeoutTimer) {
+    clearTimeout(activeCodexLoginState.timeoutTimer);
+    activeCodexLoginState.timeoutTimer = null;
+  }
+  if (activeCodexLoginState.child) {
+    const child = activeCodexLoginState.child;
+    activeCodexLoginState.child = null;
+    try {
+      if (child.pid && process.platform !== 'win32') {
+        process.kill(-child.pid, 'SIGTERM');
+      } else {
+        child.kill('SIGTERM');
+      }
+    } catch {
+      // ignore if already exited
+    }
+  }
+  activeCodexLoginState.inProgress = false;
+}
+
+/**
+ * Checks whether OpenAI Codex CLI is signed in (via `~/.codex/auth.json` and, when installed locally,
+ * via `codex login status` to also detect OS keychain credentials).
+ */
+async function getCodexAuthStatus(options = {}) {
+  const cmd = options.commandOverride || resolveCodexCommand();
+  const isNpxFallback = cmd.bin === 'npx';
+  const cliInstalled = !isNpxFallback;
+  const npxAvailable =
+    typeof options.npxAvailableOverride === 'boolean'
+      ? options.npxAvailableOverride
+      : isNpxFallback
+        ? isBinaryAvailable('npx')
+        : true;
+
+  let status = readCodexAuthFileStatus(options.codexHomeDir);
+
+  // If a local codex binary is installed and auth.json didn't already confirm sign-in,
+  // query `codex login status` so OS keychain credentials are detected too.
+  if (!status.loggedIn && cliInstalled && options.skipCliCheck !== true) {
+    const execFn = options.execFn || execProcess;
+    try {
+      const { code, stdout, stderr } = await execFn(cmd.bin, [...cmd.prefixArgs, 'login', 'status'], {
+        cwd: os.tmpdir(),
+        timeoutMs: 8000,
+        waitForJson: false,
+        label: 'OpenAI Codex CLI',
+      });
+      const combined = `${stdout || ''}\n${stderr || ''}`.trim();
+      if (code === 0 && /logged in/i.test(combined) && !/not logged in/i.test(combined)) {
+        const isApiKey = /api[_ ]key/i.test(combined);
+        status = {
+          loggedIn: true,
+          method: isApiKey ? 'api_key' : 'chatgpt',
+          email: null,
+          detail: isApiKey
+            ? 'Signed in with OpenAI API key'
+            : 'Signed in with ChatGPT subscription',
+        };
+      }
+    } catch {
+      // keep file-based status
+    }
+  }
+
+  return {
+    loggedIn: status.loggedIn,
+    method: status.method,
+    email: status.email || null,
+    detail: status.detail,
+    cliInstalled,
+    installSource: cliInstalled ? 'installed' : 'npx',
+    npxAvailable,
+    loginInProgress: activeCodexLoginState.inProgress,
+    loginUrl: activeCodexLoginState.inProgress ? activeCodexLoginState.loginUrl : null,
+    deviceCode: activeCodexLoginState.inProgress ? activeCodexLoginState.deviceCode : null,
+    loginError: activeCodexLoginState.error,
+  };
+}
+
+/**
+ * Starts the official `codex login` OAuth browser flow (using installed `codex` or `npx --yes @openai/codex@latest`).
+ */
+async function startCodexLogin(options = {}) {
+  const cmd = options.commandOverride || resolveCodexCommand();
+  const isNpxFallback = cmd.bin === 'npx';
+  const npxAvailable =
+    typeof options.npxAvailableOverride === 'boolean'
+      ? options.npxAvailableOverride
+      : isNpxFallback
+        ? isBinaryAvailable('npx')
+        : true;
+
+  if (isNpxFallback && !npxAvailable) {
+    const err = new Error(
+      'OpenAI Codex CLI and npx (Node.js) were not found on this machine. Install Node.js or run `npm install -g @openai/codex` first.'
+    );
+    err.statusCode = 400;
+    throw err;
+  }
+
+  if (activeCodexLoginState.inProgress) {
+    return {
+      started: true,
+      alreadyInProgress: true,
+      loginInProgress: true,
+      loginUrl: activeCodexLoginState.loginUrl,
+      deviceCode: activeCodexLoginState.deviceCode,
+      installSource: isNpxFallback ? 'npx' : 'installed',
+      message: 'ChatGPT sign-in is already in progress. Complete sign-in in your browser.',
+    };
+  }
+
+  const spawnFn = options.spawnFn || spawn;
+  const isWin = process.platform === 'win32';
+  const loginArgs = [...cmd.prefixArgs, 'login'];
+  const initialWaitMs = options.initialWaitMs ?? 1200;
+
+  activeCodexLoginState.inProgress = true;
+  activeCodexLoginState.startedAt = Date.now();
+  activeCodexLoginState.loginUrl = null;
+  activeCodexLoginState.deviceCode = null;
+  activeCodexLoginState.error = null;
+
+  const child = spawnFn(cmd.bin, loginArgs, {
+    cwd: os.tmpdir(),
+    env: ensureExtendedCliPath({ ...process.env, ...options.env }),
+    stdio: ['ignore', 'pipe', 'pipe'],
+    detached: !isWin,
+  });
+  activeCodexLoginState.child = child;
+
+  let outputLog = '';
+  let resolveInitial = null;
+  let initialSettled = false;
+
+  const settleInitial = () => {
+    if (!initialSettled && resolveInitial) {
+      initialSettled = true;
+      resolveInitial();
+    }
+  };
+
+  const inspectChunk = (chunk) => {
+    const text = chunk.toString();
+    outputLog += text;
+    const urlMatch = text.match(/https?:\/\/(?:auth\.openai\.com|chatgpt\.com|localhost:\d+)[^\s"'<>]+/i);
+    if (urlMatch && !activeCodexLoginState.loginUrl) {
+      activeCodexLoginState.loginUrl = urlMatch[0].replace(/[.,;)]+$/, '');
+      settleInitial();
+    }
+  };
+
+  if (child.stdout) child.stdout.on('data', inspectChunk);
+  if (child.stderr) child.stderr.on('data', inspectChunk);
+
+  child.on('error', (err) => {
+    activeCodexLoginState.error = err?.message || 'Failed to start OpenAI Codex login process.';
+    clearActiveCodexLoginProcess();
+    settleInitial();
+  });
+
+  child.on('exit', (code) => {
+    if (activeCodexLoginState.timeoutTimer) {
+      clearTimeout(activeCodexLoginState.timeoutTimer);
+      activeCodexLoginState.timeoutTimer = null;
+    }
+    activeCodexLoginState.child = null;
+    activeCodexLoginState.inProgress = false;
+    if (code === 0) {
+      activeCodexLoginState.error = null;
+      // Clear cached codex command so newly cached npx binary is picked up immediately
+      cachedCodexCommand = null;
+    } else if (!activeCodexLoginState.error) {
+      const cleanSnippet = outputLog.trim().split(/\r?\n/).slice(-3).join(' ').slice(0, 220);
+      activeCodexLoginState.error = cleanSnippet || `OpenAI Codex login exited with code ${code}.`;
+    }
+    settleInitial();
+  });
+
+  // Auto-abort stale login sessions after 5 minutes
+  activeCodexLoginState.timeoutTimer = setTimeout(() => {
+    activeCodexLoginState.error = 'Sign-in timed out after 5 minutes. Please try again.';
+    clearActiveCodexLoginProcess();
+  }, 300000);
+  if (typeof activeCodexLoginState.timeoutTimer.unref === 'function') {
+    activeCodexLoginState.timeoutTimer.unref();
+  }
+
+  await new Promise((resolve) => {
+    resolveInitial = resolve;
+    if (initialSettled) {
+      resolve();
+      return;
+    }
+    const t = setTimeout(() => {
+      settleInitial();
+    }, initialWaitMs);
+    if (typeof t.unref === 'function') t.unref();
+  });
+
+  if (!activeCodexLoginState.inProgress && activeCodexLoginState.error) {
+    const err = new Error(activeCodexLoginState.error);
+    err.statusCode = 500;
+    throw err;
+  }
+
+  return {
+    started: true,
+    loginInProgress: activeCodexLoginState.inProgress,
+    loginUrl: activeCodexLoginState.loginUrl,
+    deviceCode: activeCodexLoginState.deviceCode,
+    installSource: isNpxFallback ? 'npx' : 'installed',
+    message: isNpxFallback
+      ? 'Starting OpenAI Codex via npx and opening ChatGPT sign-in in your browser...'
+      : 'Opening ChatGPT sign-in in your browser...',
+  };
+}
+
+/**
+ * Signs out of the local OpenAI Codex CLI session (runs `codex logout` if installed and removes `~/.codex/auth.json`).
+ */
+async function runCodexLogout(options = {}) {
+  clearActiveCodexLoginProcess();
+  activeCodexLoginState.error = null;
+  activeCodexLoginState.loginUrl = null;
+  activeCodexLoginState.deviceCode = null;
+
+  const cmd = options.commandOverride || resolveCodexCommand();
+  const cliInstalled = cmd.bin !== 'npx';
+  if (cliInstalled && options.skipCliCheck !== true) {
+    const execFn = options.execFn || execProcess;
+    try {
+      await execFn(cmd.bin, [...cmd.prefixArgs, 'logout'], {
+        cwd: os.tmpdir(),
+        timeoutMs: 10000,
+        waitForJson: false,
+        label: 'OpenAI Codex CLI',
+      });
+    } catch {
+      // continue to remove auth.json fallback
+    }
+  }
+
+  const authPath = path.join(getCodexHomeDir(options.codexHomeDir), 'auth.json');
+  try {
+    if (fs.existsSync(authPath)) {
+      fs.unlinkSync(authPath);
+    }
+  } catch {
+    // ignore unlink failure
+  }
+
+  return {
+    loggedOut: true,
+    message: 'Signed out of OpenAI Codex.',
+  };
+}
+
 const CLI_PROVIDERS = [
   {
     id: 'claude',
@@ -1846,6 +2197,7 @@ const CLI_PROVIDERS = [
 function isBinaryAvailable(binary) {
   try {
     const check = spawnSync(process.platform === 'win32' ? 'where' : 'which', [binary], {
+      env: ensureExtendedCliPath(),
       stdio: 'ignore',
     });
     return check.status === 0;
@@ -2089,6 +2441,46 @@ function setupLocalAIBridgeRoutes(app) {
 
   app.get('/api/codex/v1/skills', handleSkillsRequest);
 
+  app.get('/api/codex/v1/auth/status', async (_req, res) => {
+    try {
+      const status = await getCodexAuthStatus();
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(status));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ error: { message: err.message || String(err) } }));
+    }
+  });
+
+  app.post('/api/codex/v1/auth/login', async (_req, res) => {
+    try {
+      const result = await startCodexLogin();
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(result));
+    } catch (err) {
+      const status = err.statusCode || 500;
+      res.statusCode = status;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ error: { message: err.message || String(err), code: status } }));
+    }
+  });
+
+  app.post('/api/codex/v1/auth/logout', async (_req, res) => {
+    try {
+      const result = await runCodexLogout();
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(result));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ error: { message: err.message || String(err) } }));
+    }
+  });
+
   app.post('/api/codex/v1/chat/completions', async (req, res) => {
     try {
       const parsed = await readRequestBody(req);
@@ -2316,6 +2708,43 @@ function startStandaloneBridgeServer(
       return;
     }
 
+    if (req.method === 'GET' && urlPath === '/api/codex/v1/auth/status') {
+      try {
+        const status = await getCodexAuthStatus();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(status));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: err.message || String(err) } }));
+      }
+      return;
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/codex/v1/auth/login') {
+      try {
+        const result = await startCodexLogin();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(result));
+      } catch (err) {
+        const status = err.statusCode || 500;
+        res.writeHead(status, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: err.message || String(err), code: status } }));
+      }
+      return;
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/codex/v1/auth/logout') {
+      try {
+        const result = await runCodexLogout();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(result));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: err.message || String(err) } }));
+      }
+      return;
+    }
+
     if (req.method === 'POST' && urlPath === '/api/codex/v1/chat/completions') {
       try {
         const parsed = await readRequestBody(req);
@@ -2493,6 +2922,10 @@ module.exports = {
   runCopilotChatCompletion,
   runCodexChatCompletion,
   runLocalCliChatCompletion,
+  readCodexAuthFileStatus,
+  getCodexAuthStatus,
+  startCodexLogin,
+  runCodexLogout,
   applyLocalBridgeCorsHeaders,
   ensureExtendedCliPath,
   setupLocalAIBridgeRoutes,
