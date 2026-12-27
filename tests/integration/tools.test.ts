@@ -1080,6 +1080,92 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
       expect(crateAfter.getTotalVertices()).toBeGreaterThan(initialVerts);
       expect(crateAfter.metadata?.mergedDecalCount).toBe(2);
     });
+
+    it('matches sideOrientation on GLB/negative-scale meshes, excludes decals from HighlightLayer, retries double-sided planes, and preserves world transform on merge', async () => {
+      const { Material, MeshBuilder, PBRMaterial, Quaternion, TransformNode, Vector3 } = await import('@babylonjs/core');
+
+      // 1. Simulate a Babylon glTF/GLB-imported mesh under __root__ (scale.z = -1, rotY = 180°, ClockWiseSideOrientation)
+      const glbRoot = new TransformNode('__root__', service.scene);
+      glbRoot.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
+      glbRoot.scaling.set(1, 1, -1);
+
+      const glbMesh = MeshBuilder.CreateBox('GLB_Column', { width: 1.5, height: 3, depth: 1.5 }, service.scene);
+      glbMesh.overrideMaterialSideOrientation = Material.ClockWiseSideOrientation;
+      glbMesh.position.set(1.5, 1.5, 0);
+      glbMesh.parent = glbRoot;
+      glbMesh.computeWorldMatrix(true);
+      const glbMat = new PBRMaterial('GLB_Col_Mat', service.scene);
+      glbMat.backFaceCulling = true;
+      glbMesh.material = glbMat;
+      service.importedMeshes.push(glbMesh);
+      service.selectMesh(glbMesh);
+
+      const glbBoundsBefore = glbMesh.getBoundingInfo().boundingBox.centerWorld.clone();
+
+      const decal = service.decalController.placeDecal({
+        targetMesh: glbMesh,
+        face: 'front',
+        decalType: 'bullet_hole',
+        size: 0.8,
+      } as any);
+
+      expect(decal.getTotalVertices()).toBeGreaterThan(0);
+      // Side orientation must match the GLB target mesh so WebGL does not backface-cull it
+      expect(decal.overrideMaterialSideOrientation).toBe(Material.ClockWiseSideOrientation);
+      // Front face projects onto +Z side of the mesh
+      const decalCenterZ = decal.getBoundingInfo().boundingBox.centerWorld.z;
+      expect(decalCenterZ).toBeGreaterThan(glbBoundsBefore.z);
+      // Depth bias & alpha depth-write settings prevent z-fighting on flat camera-facing surfaces
+      const decalMat = decal.material as any;
+      expect(decalMat.zOffset).toBeLessThan(0);
+      expect(decalMat.zOffsetUnits).toBeLessThan(0);
+      expect(decalMat.disableDepthWrite).toBe(true);
+      // Excluded from HighlightLayer so selected parent never paints a solid blue rectangle over the decal
+      expect(service.highlightLayer.hasMesh(decal)).toBe(false);
+      expect((service.highlightLayer as any)._thinEffectLayer?._excludedMeshes?.[decal.uniqueId]).toBeDefined();
+
+      // Selecting the decal directly should use bounding-box highlight instead of HighlightLayer
+      service.selectMesh(decal);
+      expect(service.highlightLayer.hasMesh(decal)).toBe(false);
+      expect(service.isUsingBoundingBoxHighlight(decal)).toBe(true);
+
+      // Merging decals into a GLB-parented mesh must succeed and keep world position (no mirroring/teleporting)
+      const merged = service.decalController.mergeDecalsIntoMesh(glbMesh);
+      expect(merged).toBeTruthy();
+      expect(merged).not.toBe(glbMesh);
+      merged!.computeWorldMatrix(true);
+      merged!.refreshBoundingInfo();
+      const mergedCenter = merged!.getBoundingInfo().boundingBox.centerWorld;
+      expect(Vector3.Distance(mergedCenter, glbBoundsBefore)).toBeLessThan(0.05);
+
+      // 2. Double-sided Plane clicked from its reverse (+Z) face must auto-retry without backface culling
+      const plane = MeshBuilder.CreatePlane('FrontPlane', { size: 2 }, service.scene);
+      plane.position.set(0, 1, 0);
+      const planeMat = new PBRMaterial('PlaneMat', service.scene);
+      planeMat.backFaceCulling = false;
+      plane.material = planeMat;
+      service.importedMeshes.push(plane);
+
+      const planeDecal = service.decalController.placeDecal({
+        targetMesh: plane,
+        position: [0, 1, 0],
+        normal: [0, 0, 1],
+        size: 0.6,
+        cullBackFaces: true,
+      });
+      expect(planeDecal.getTotalVertices()).toBeGreaterThan(0);
+      expect((planeDecal.material as any).backFaceCulling).toBe(false);
+
+      // 3. Available texture list must not duplicate built-in/asset decal URLs as [Scene] entries
+      const avail = service.decalController.getAvailableTextures();
+      const builtinAndAssetUrls = new Set(
+        avail.filter((t) => t.category !== 'scene').map((t) => t.url),
+      );
+      const duplicateSceneEntries = avail.filter(
+        (t) => t.category === 'scene' && builtinAndAssetUrls.has(t.url),
+      );
+      expect(duplicateSceneEntries).toHaveLength(0);
+    });
   });
 
   describe('9. Heightmap Terrain Tool (User UI, 2-Tab Paint Editor & AI Tool)', () => {

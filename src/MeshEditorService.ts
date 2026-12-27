@@ -2225,7 +2225,13 @@ export class MeshEditorService {
         }
       } else if (node instanceof TransformNode) {
         for (const child of node.getChildMeshes()) {
-          if (!this.isEditorHelper(child) && child instanceof Mesh && !isGaussianSplatMesh(child) && !seen.has(child)) {
+          if (
+            !this.isEditorHelper(child) &&
+            child instanceof Mesh &&
+            !isGaussianSplatMesh(child) &&
+            !this.decalController?.isDecalMesh(child) &&
+            !seen.has(child)
+          ) {
             seen.add(child);
             const tris = Math.floor((child.getTotalIndices ? child.getTotalIndices() : 0) / 3);
             totalSelectedTris += tris;
@@ -2240,12 +2246,20 @@ export class MeshEditorService {
     const useBoundingBoxForAll =
       threshold > 0 && (totalSceneTris >= threshold || totalSelectedTris >= threshold);
 
+    const hasHighlightLayerTarget = targets.some(
+      (item) =>
+        !useBoundingBoxForAll &&
+        !(threshold > 0 && item.tris >= threshold) &&
+        !this.decalController?.isDecalMesh(item.mesh)
+    );
+
     // Disable HighlightLayer completely in high-poly scenes so Babylon skips the full-scene glow RTT pass
-    this.highlightLayer.isEnabled = !useBoundingBoxForAll && targets.length > 0;
+    this.highlightLayer.isEnabled = hasHighlightLayerTarget;
 
     let bbRendererConfigured = false;
     for (const item of targets) {
-      const useBoundingBox = useBoundingBoxForAll || (threshold > 0 && item.tris >= threshold);
+      const isDecal = Boolean(this.decalController?.isDecalMesh(item.mesh));
+      const useBoundingBox = isDecal || useBoundingBoxForAll || (threshold > 0 && item.tris >= threshold);
       if (useBoundingBox) {
         if (!bbRendererConfigured) {
           const bbRenderer = this.scene.getBoundingBoxRenderer?.();

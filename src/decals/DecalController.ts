@@ -180,9 +180,9 @@ export class DecalController {
       });
     }
 
-    // 3. Embedded / AI-generated scene textures
+    // 3. Embedded / AI-generated scene textures (deduplicated against built-in and asset decals)
     const aiHistory = this.service.aiTextureGenerator?.getHistory() || [];
-    const seenUrls = new Set<string>();
+    const seenUrls = new Set<string>(list.map((item) => item.url));
     for (const item of aiHistory) {
       if (item.albedoDataUrl && !seenUrls.has(item.albedoDataUrl)) {
         seenUrls.add(item.albedoDataUrl);
@@ -342,19 +342,62 @@ export class DecalController {
     const { position, normal } = this.resolveSurfacePointAndNormal(targetMesh, options);
 
     const decalName = `decal_${targetMesh.name}_${this.decalCounter++}`;
-    const decalMesh = MeshBuilder.CreateDecal(decalName, targetMesh, {
+    let effectiveCullBackFaces = cullBackFaces;
+    let decalMesh = MeshBuilder.CreateDecal(decalName, targetMesh, {
       position,
       normal,
       size: sizeVec,
       angle: angleRad,
-      cullBackFaces,
+      cullBackFaces: effectiveCullBackFaces,
       localMode,
     });
 
-    const mat = this.getOrCreateDecalMaterial(resolvedTex.url, resolvedTex.name, opacity, tintColor);
+    // If backface culling discarded all projected triangles (e.g. clicking the reverse side of a
+    // double-sided plane or thin sheet), retry without backface culling so the decal stays visible.
+    if (decalMesh.getTotalVertices() === 0 && effectiveCullBackFaces) {
+      decalMesh.dispose(false, false);
+      effectiveCullBackFaces = false;
+      decalMesh = MeshBuilder.CreateDecal(decalName, targetMesh, {
+        position,
+        normal,
+        size: sizeVec,
+        angle: angleRad,
+        cullBackFaces: false,
+        localMode,
+      });
+    }
+
+    // Match the target mesh's side orientation (required for glTF/GLB meshes under __root__
+    // with negative scaling where overrideMaterialSideOrientation is ClockWiseSideOrientation).
+    if (
+      targetMesh.overrideMaterialSideOrientation !== null &&
+      targetMesh.overrideMaterialSideOrientation !== undefined
+    ) {
+      decalMesh.overrideMaterialSideOrientation = targetMesh.overrideMaterialSideOrientation;
+    } else {
+      decalMesh.sideOrientation = targetMesh.sideOrientation;
+    }
+
+    const targetIsDoubleSided = Boolean(targetMesh.material && targetMesh.material.backFaceCulling === false);
+    const matBackFaceCulling = effectiveCullBackFaces && !targetIsDoubleSided;
+    const mat = this.getOrCreateDecalMaterial(
+      resolvedTex.url,
+      resolvedTex.name,
+      opacity,
+      tintColor,
+      matBackFaceCulling,
+    );
     decalMesh.material = mat;
     decalMesh.isPickable = true;
-    decalMesh.parent = targetMesh;
+    if (localMode || targetMesh.skeleton) {
+      decalMesh.parent = targetMesh;
+    } else {
+      decalMesh.setParent(targetMesh);
+    }
+
+    // Exclude decal from HighlightLayer so selecting the target mesh never paints an opaque
+    // highlight rectangle over transparent decals.
+    this.service.highlightLayer?.addExcludedMesh(decalMesh);
 
     decalMesh.metadata = {
       isDecalMesh: true,
@@ -593,6 +636,14 @@ export class DecalController {
       decal.setParent(null);
       decal.computeWorldMatrix(true);
       this.offsetMeshAlongNormals(decal, this.config.normalOffset);
+      if (
+        targetMesh.overrideMaterialSideOrientation !== null &&
+        targetMesh.overrideMaterialSideOrientation !== undefined
+      ) {
+        decal.overrideMaterialSideOrientation = targetMesh.overrideMaterialSideOrientation;
+      } else {
+        decal.sideOrientation = targetMesh.sideOrientation;
+      }
     }
 
     // Ensure target mesh has a material
@@ -634,12 +685,15 @@ export class DecalController {
     }
 
     merged.name = originalName;
-    merged.parent = originalParent;
+    if (originalParent) {
+      merged.setParent(originalParent);
+    }
     merged.metadata = {
       ...originalMetadata,
       mergedDecalCount: ((originalMetadata.mergedDecalCount as number) || 0) + validDecals.length,
     };
     merged.isPickable = true;
+    merged.computeWorldMatrix(true);
     merged.refreshBoundingInfo();
 
     // Update importedMeshes so exportCurrentModel exports the merged mesh
@@ -681,6 +735,7 @@ export class DecalController {
               snap.mesh.setParent(snap.parent);
             }
             snap.mesh.setEnabled(true);
+            this.service.highlightLayer?.addExcludedMesh(snap.mesh);
             if (!this.service.importedMeshes.includes(snap.mesh)) {
               this.service.importedMeshes.push(snap.mesh);
             }
@@ -940,18 +995,18 @@ export class DecalController {
       };
     }
 
-    // Determine ray direction from face or explicit position
+    // Determine ray direction from face or explicit position (+Z is editor front)
     const face = options.face || 'front';
     const faceNormals: Record<string, Vector3> = {
-      front: new Vector3(0, 0, -1),
-      back: new Vector3(0, 0, 1),
+      front: new Vector3(0, 0, 1),
+      back: new Vector3(0, 0, -1),
       top: new Vector3(0, 1, 0),
       bottom: new Vector3(0, -1, 0),
       right: new Vector3(1, 0, 0),
       left: new Vector3(-1, 0, 0),
     };
 
-    const outwardNormal = faceNormals[face] || new Vector3(0, 0, -1);
+    const outwardNormal = faceNormals[face] || new Vector3(0, 0, 1);
 
     if (options.position) {
       const pos = new Vector3(options.position[0], options.position[1], options.position[2]);
@@ -994,14 +1049,16 @@ export class DecalController {
     textureName: string,
     opacity: number,
     tintHex: string,
+    backFaceCulling: boolean = this.config.cullBackFaces,
   ): PBRMaterial {
-    const cacheKey = `${textureUrl}_${opacity.toFixed(2)}_${tintHex}`;
+    const cacheKey = `${textureUrl}_${opacity.toFixed(2)}_${tintHex}_${backFaceCulling ? '1' : '0'}`;
     const existing = this.decalMaterialCache.get(cacheKey);
     if (existing && this.service.scene.materials.includes(existing)) {
       return existing;
     }
 
-    const mat = new PBRMaterial(`DecalMat_${textureName.replace(/[^a-zA-Z0-9]/g, '_')}_${this.decalCounter}`, this.service.scene);
+    const safeName = textureName.replace(/[^a-zA-Z0-9]/g, '_');
+    const mat = new PBRMaterial(`DecalMat_${safeName}_${this.decalCounter}`, this.service.scene);
     const tex = new Texture(
       textureUrl,
       this.service.scene,
@@ -1013,6 +1070,7 @@ export class DecalController {
       textureUrl.startsWith('data:') ? textureUrl : undefined,
       true,
     );
+    tex.name = `DecalTex_${safeName}`;
     tex.hasAlpha = true;
     mat.albedoTexture = tex;
     mat.useAlphaFromAlbedoTexture = true;
@@ -1026,7 +1084,10 @@ export class DecalController {
     mat.roughness = 0.65;
     mat.metallic = 0.05;
     mat.zOffset = this.config.zOffset;
-    mat.backFaceCulling = this.config.cullBackFaces;
+    mat.zOffsetUnits = -2;
+    mat.disableDepthWrite = true;
+    mat.backFaceCulling = backFaceCulling;
+    mat.twoSidedLighting = !backFaceCulling;
 
     this.decalMaterialCache.set(cacheKey, mat);
     return mat;
@@ -1039,13 +1100,16 @@ export class DecalController {
     mat.emissiveColor = new Color3(0.2, 0.85, 1.0);
     mat.disableLighting = true;
     mat.wireframe = true;
+    mat.metadata = { isEditorHelper: true };
     this.projectorBox.material = mat;
     this.projectorBox.isPickable = false;
     this.projectorBox.setEnabled(false);
+    this.service.highlightLayer?.addExcludedMesh(this.projectorBox);
   }
 
   private disposePreviewAndProjector(): void {
     if (this.previewDecal) {
+      this.service.highlightLayer?.removeExcludedMesh(this.previewDecal);
       this.previewDecal.dispose(false, false);
       this.previewDecal = null;
     }
@@ -1054,6 +1118,7 @@ export class DecalController {
       this.previewMaterial = null;
     }
     if (this.projectorBox) {
+      this.service.highlightLayer?.removeExcludedMesh(this.projectorBox);
       this.projectorBox.dispose(false, true);
       this.projectorBox = null;
     }
@@ -1166,6 +1231,7 @@ export class DecalController {
       this.lastPickedNormal = null;
       if (this.projectorBox) this.projectorBox.setEnabled(false);
       if (this.previewDecal) {
+        this.service.highlightLayer?.removeExcludedMesh(this.previewDecal);
         this.previewDecal.dispose(false, false);
         this.previewDecal = null;
       }
@@ -1195,23 +1261,47 @@ export class DecalController {
     }
 
     if (this.previewDecal) {
+      this.service.highlightLayer?.removeExcludedMesh(this.previewDecal);
       this.previewDecal.dispose(false, false);
       this.previewDecal = null;
     }
 
     try {
+      let effectiveCullBackFaces = this.config.cullBackFaces;
       this.previewDecal = MeshBuilder.CreateDecal('decal_preview_mesh', this.lastPickedMesh, {
         position: this.lastPickedPoint,
         normal: this.lastPickedNormal,
         size: new Vector3(this.config.sizeX, this.config.sizeY, this.config.sizeZ),
         angle: this.config.angle,
-        cullBackFaces: this.config.cullBackFaces,
+        cullBackFaces: effectiveCullBackFaces,
         localMode: this.config.localMode,
       });
+      if (this.previewDecal.getTotalVertices() === 0 && effectiveCullBackFaces) {
+        this.previewDecal.dispose(false, false);
+        effectiveCullBackFaces = false;
+        this.previewDecal = MeshBuilder.CreateDecal('decal_preview_mesh', this.lastPickedMesh, {
+          position: this.lastPickedPoint,
+          normal: this.lastPickedNormal,
+          size: new Vector3(this.config.sizeX, this.config.sizeY, this.config.sizeZ),
+          angle: this.config.angle,
+          cullBackFaces: false,
+          localMode: this.config.localMode,
+        });
+      }
+      if (
+        this.lastPickedMesh.overrideMaterialSideOrientation !== null &&
+        this.lastPickedMesh.overrideMaterialSideOrientation !== undefined
+      ) {
+        this.previewDecal.overrideMaterialSideOrientation = this.lastPickedMesh.overrideMaterialSideOrientation;
+      } else {
+        this.previewDecal.sideOrientation = this.lastPickedMesh.sideOrientation;
+      }
       this.previewDecal.isPickable = false;
+      this.service.highlightLayer?.addExcludedMesh(this.previewDecal);
 
       if (!this.previewMaterial) {
         this.previewMaterial = new StandardMaterial('decal_preview_mat', this.service.scene);
+        this.previewMaterial.metadata = { isEditorHelper: true };
         const tex = new Texture(
           this.config.textureUrl,
           this.service.scene,
@@ -1223,12 +1313,19 @@ export class DecalController {
           this.config.textureUrl.startsWith('data:') ? this.config.textureUrl : undefined,
           true,
         );
+        tex.name = 'decal_preview_tex';
         tex.hasAlpha = true;
         this.previewMaterial.diffuseTexture = tex;
         this.previewMaterial.useAlphaFromDiffuseTexture = true;
         this.previewMaterial.zOffset = this.config.zOffset - 1;
+        this.previewMaterial.zOffsetUnits = -4;
+        this.previewMaterial.disableDepthWrite = true;
         this.previewMaterial.alpha = 0.75;
       }
+      const targetIsDoubleSided = Boolean(
+        this.lastPickedMesh.material && this.lastPickedMesh.material.backFaceCulling === false,
+      );
+      this.previewMaterial.backFaceCulling = effectiveCullBackFaces && !targetIsDoubleSided;
       this.previewDecal.material = this.previewMaterial;
     } catch {
       // Ignore transient preview errors
