@@ -300,6 +300,20 @@ export interface ActiveMaterialTexturesInfo {
   extra: ActiveTextureSlotInfo[];
 }
 
+export interface SceneMaterialInfo {
+  uniqueId: number;
+  name: string;
+  type: 'PBR' | 'Standard' | 'Multi' | 'Terrain' | 'Shader' | 'Other';
+  colorHex: string;
+  thumbnailUrl: string;
+  roughness: number | null;
+  metallic: number | null;
+  meshCount: number;
+  meshNames: string[];
+  isActive: boolean;
+  isProceduralAI: boolean;
+}
+
 export interface MeshEditorProjectData {
   version: number;
   generator?: string;

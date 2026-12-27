@@ -44,12 +44,12 @@ export interface ToolCategoryDefinition {
  */
 export const TOOL_CATEGORIES: readonly ToolCategoryDefinition[] = [
   { id: 'Generic', label: 'Generic', icon: 'layers', order: 1 },
-  { id: 'Materials', label: 'Materials', icon: 'palette', order: 2 },
   { id: 'Creation', label: 'Creation', icon: 'shapes', order: 3 },
-  { id: 'Generators', label: 'Generators', icon: 'hammer', order: 4 },
-  { id: 'Optimization', label: 'Optimization', icon: 'zap', order: 5 },
-  { id: 'Characters', label: 'Characters', icon: 'user', order: 6 },
+  { id: 'Materials', label: 'Materials', icon: 'palette', order: 2 },
   { id: 'Animation', label: 'Animation', icon: 'film', order: 7 },
+  { id: 'Characters', label: 'Characters', icon: 'user', order: 6 },
+  { id: 'Generators', label: 'Generators', icon: 'hammer', order: 4 },  
+  
 ];
 
 /**

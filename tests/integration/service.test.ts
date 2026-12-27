@@ -2299,12 +2299,14 @@ describe('MeshEditorService Integration Tests (Babylon NullEngine)', () => {
       expect(sumAfterDelete).toBe(box.getIndices()!.length);
     });
 
-    it('maps Atlas tile UVs and assigns shared Atlas material per facet', () => {
+    it('maps Atlas tile UVs and assigns shared Atlas material per facet', async () => {
       const box = service.createPrimitive(defaultPrimitiveConfig({ shape: 'Box' }));
       service.selectMesh(box);
       service.createNewMaterialForSelected('PlainWall');
 
-      const atlas = service.textureAtlasManager.createProceduralTerrainAtlas('FacetAtlas');
+      const mockPng =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+      const atlas = await service.textureAtlasManager.createGridAtlasFromImage('FacetAtlas', mockPng, 2, 2);
       expect(atlas.frames.length).toBeGreaterThan(2);
       const targetFrame = atlas.frames[2];
 

@@ -309,6 +309,10 @@ export class EmbeddedTextureUIService {
     if (countBadge) {
       countBadge.textContent = textures.length.toString();
     }
+    const tabCountBadge = this.app.getElement<HTMLElement>('matTabTexturesCount');
+    if (tabCountBadge) {
+      tabCountBadge.textContent = textures.length.toString();
+    }
 
     const selMat = this.app.service.getSelectedMaterial();
     const currentCards = gallery.querySelectorAll<HTMLElement>('.embedded-texture-card');

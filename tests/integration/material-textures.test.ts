@@ -305,7 +305,8 @@ describe('Material Editor Active Texture Display, Download & Delete Tests', () =
       expect(document.getElementById('activeMaterialTexturesList')?.textContent).toContain('None');
 
       // Test Atlas Delete also closes its open Tile Picker
-      const atlas = app.service.textureAtlasManager.getAtlases()[0];
+      const atlas = await app.service.textureAtlasManager.createGridAtlasFromImage('Delete Test Atlas', PNG_2X2_BLUE, 2, 2);
+      app.renderEmbeddedTextures();
       app.renderAtlasTilePicker(atlas.id);
       const pickerSection = document.getElementById('atlasTilePickerSection')!;
       expect(pickerSection.style.display).toBe('flex');

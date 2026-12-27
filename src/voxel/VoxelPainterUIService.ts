@@ -209,6 +209,13 @@ export class VoxelPainterUIService {
     const currentId = currentAtlas ? currentAtlas.id : '';
 
     select.innerHTML = '';
+    if (atlases.length === 0) {
+      const emptyOpt = document.createElement('option');
+      emptyOpt.value = '';
+      emptyOpt.textContent = 'No texture atlas loaded';
+      select.appendChild(emptyOpt);
+      return;
+    }
     for (const atlas of atlases) {
       const opt = document.createElement('option');
       opt.value = atlas.id;

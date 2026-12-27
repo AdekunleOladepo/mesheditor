@@ -1,55 +1,351 @@
 <div id="dialog-material" class="floating-dialog" style="top: 260px; left: 16px; width: 320px">
   <div class="dialog-header">
-    <span class="dialog-title"><i class="app-icon" data-lucide="palette"></i> Material & Texture</span>
+    <span class="dialog-title"><i class="app-icon" data-lucide="palette"></i> Material</span>
     <div class="dialog-actions">
-      <button class="dialog-btn btn-help" title="Help & Tool Guide" aria-label="Help"><i class="app-icon" data-lucide="help-circle"></i></button>
-      <button class="dialog-btn btn-min" title="Minimize"><i class="app-icon" data-lucide="minus"></i></button>
-      <button class="dialog-btn btn-close" title="Close"><i class="app-icon" data-lucide="x"></i></button>
+      <button class="dialog-btn btn-help" title="Help &amp; Tool Guide" aria-label="Help"><i class="app-icon" data-lucide="help-circle"></i></button>
+      <button class="dialog-btn btn-min" title="Minimize" aria-label="Minimize"><i class="app-icon" data-lucide="minus"></i></button>
+      <button class="dialog-btn btn-close" title="Close" aria-label="Close"><i class="app-icon" data-lucide="x"></i></button>
     </div>
   </div>
-  <div class="active-textures-section" id="activeMaterialTexturesSection">
-    <div class="active-textures-header">
-      <span class="active-textures-title"><i class="app-icon" data-lucide="layers"></i> Active Textures</span>
-      <span class="active-textures-mat-name" id="activeMaterialNameBadge">No material</span>
+
+  <!-- Persistent Selection Context Bar -->
+  <div class="material-context-bar" id="materialContextBar">
+    <div class="material-context-mesh" title="Currently selected mesh">
+      <i class="app-icon" data-lucide="box"></i>
+      <span id="materialContextMeshName" class="material-context-mesh-name">No mesh selected</span>
     </div>
-    <div class="active-textures-slots" id="activeMaterialTexturesList">
-      <div class="active-texture-empty">Select a mesh to inspect active textures.</div>
+    <div class="material-context-mat" title="Active material on selected mesh">
+      <span id="materialContextMatSwatch" class="material-context-swatch is-empty"></span>
+      <span id="materialContextMatName" class="material-context-mat-name">No material</span>
+      <span id="materialContextSharedBadge" class="material-shared-badge" style="display: none" title="This material is shared by multiple meshes. Clone it to customize UVs or properties independently.">Shared</span>
     </div>
   </div>
-  <div class="dialog-body" id="gui-material-container"></div>
-  <div class="embedded-textures-section" id="embeddedTexturesSection">
-    <div class="embedded-textures-header">
-      <span class="embedded-textures-title"><i class="app-icon" data-lucide="image"></i> Embedded Textures (<span id="embeddedTexturesCount">0</span>)</span>
-      <div class="embedded-textures-actions">
-        <button class="tool-btn-xs" id="btnEmbedAddTexture" title="Embed texture image file"><i class="app-icon" data-lucide="plus"></i> Add</button>
-        <button class="tool-btn-xs" id="btnEmbedLoadAtlas" title="Load Texture Atlas (Image + JSON/TPS/XML)"><i class="app-icon" data-lucide="grid-3x3"></i> Atlas</button>
+
+  <!-- 4-Tab Bar -->
+  <div class="material-tabs" id="materialTabsBar" role="tablist" aria-label="Material sections">
+    <button
+      type="button"
+      id="matTabActive"
+      class="material-tab"
+      role="tab"
+      data-mat-tab="active"
+      aria-selected="true"
+      tabindex="0"
+    >
+      <span class="material-tab-label">Active</span>
+    </button>
+    <button
+      type="button"
+      id="matTabLibrary"
+      class="material-tab"
+      role="tab"
+      data-mat-tab="library"
+      aria-selected="false"
+      tabindex="-1"
+    >
+      <span class="material-tab-label">Library</span>
+      <span id="matTabLibraryCount" class="material-tab-badge">0</span>
+    </button>
+    <button
+      type="button"
+      id="matTabTextures"
+      class="material-tab"
+      role="tab"
+      data-mat-tab="textures"
+      aria-selected="false"
+      tabindex="-1"
+    >
+      <span class="material-tab-label">Textures</span>
+      <span id="matTabTexturesCount" class="material-tab-badge">0</span>
+    </button>
+    <button
+      type="button"
+      id="matTabAI"
+      class="material-tab"
+      role="tab"
+      data-mat-tab="ai"
+      aria-selected="false"
+      tabindex="-1"
+    >
+      <i class="app-icon" data-lucide="sparkles"></i>
+      <span class="material-tab-label">AI Assist</span>
+    </button>
+  </div>
+
+  <!-- Single Scrollable Dialog Body for All Tabs -->
+  <div class="dialog-body material-dialog-body" id="materialDialogBody">
+    <!-- =================================================================== -->
+    <!-- TAB 1: ACTIVE MATERIAL (ACTIVE TEXTURES + MATERIAL PROPERTIES)      -->
+    <!-- =================================================================== -->
+    <div id="matPaneActive" class="material-tab-pane" role="tabpanel" aria-labelledby="matTabActive">
+      <!-- Empty State when no mesh is selected -->
+      <div class="material-empty-state" id="materialActiveEmptyState">
+        <div class="material-empty-icon"><i class="app-icon" data-lucide="mouse-pointer"></i></div>
+        <div class="material-empty-title">No Mesh Selected</div>
+        <p class="material-empty-desc">Please select a mesh in the 3D viewport or Scene Outliner to inspect and edit its active material.</p>
+        <div class="material-empty-actions">
+          <button type="button" class="tool-btn-xs" id="btnEmptyOpenLibrary">
+            <i class="app-icon" data-lucide="layers"></i> Open Library
+          </button>
+          <button type="button" class="tool-btn-xs tool-btn-primary" id="btnEmptyOpenAI">
+            <i class="app-icon" data-lucide="sparkles"></i> Create with AI
+          </button>
+        </div>
       </div>
-    </div>
-    <div class="embedded-textures-gallery" id="embeddedTexturesGallery">
-      <div class="textures-empty-state">No custom textures embedded yet.</div>
+
+      <!-- Active Material Workspace when a mesh IS selected -->
+      <div class="material-active-content" id="materialActiveContent" style="display: none">
+        <!-- Material Assignment & Clone Actions Bar -->
+        <div class="material-active-toolbar">
+          <div class="material-active-select-row">
+            <select
+              id="activeMaterialAssignSelect"
+              class="tool-select material-assign-select"
+              aria-label="Assign scene material to selected mesh"
+              title="Assign an existing scene material to the selected mesh"
+            >
+              <option value="">No material assigned</option>
+            </select>
+          </div>
+          <div class="material-active-actions-row">
+            <button
+              type="button"
+              class="tool-btn-xs"
+              id="btnActiveMaterialClone"
+              title="Clone active material with independent texture UVs and assign to selected mesh"
+            >
+              <i class="app-icon" data-lucide="copy"></i> Clone
+            </button>
+            <button
+              type="button"
+              class="tool-btn-xs"
+              id="btnActiveMaterialNew"
+              title="Create a new material and assign it to the selected mesh"
+            >
+              <i class="app-icon" data-lucide="plus"></i> New Material
+            </button>
+            <button
+              type="button"
+              class="tool-btn-xs"
+              id="btnActiveMaterialOpenAI"
+              title="Edit or replace this material with AI Material Assistant"
+            >
+              <i class="app-icon" data-lucide="sparkles"></i> AI Edit
+            </button>
+          </div>
+        </div>
+
+        <!-- Mesh selected, but has no material assigned yet -->
+        <div class="material-empty-state material-empty-compact" id="materialActiveNoMatState" style="display: none">
+          <div class="material-empty-title">No Material Assigned</div>
+          <p class="material-empty-desc">Assign an existing material above, create a new material, or generate one with AI.</p>
+          <div class="material-empty-actions">
+            <button type="button" class="tool-btn-xs tool-btn-primary" id="btnNoMatCreatePbr">
+              <i class="app-icon" data-lucide="plus"></i> New Material
+            </button>
+            <button type="button" class="tool-btn-xs" id="btnNoMatOpenAI">
+              <i class="app-icon" data-lucide="sparkles"></i> Generate with AI
+            </button>
+          </div>
+        </div>
+
+        <!-- Assigned Material: Active Textures + Material Properties -->
+        <div id="materialActiveInspectorContent">
+          <div class="active-textures-section" id="activeMaterialTexturesSection">
+            <div class="active-textures-header">
+              <span class="active-textures-title"><i class="app-icon" data-lucide="layers"></i> Active Textures</span>
+              <span class="active-textures-mat-name" id="activeMaterialNameBadge">No material</span>
+            </div>
+            <div class="active-textures-slots" id="activeMaterialTexturesList">
+              <div class="active-texture-empty">Select a mesh to inspect active textures.</div>
+            </div>
+          </div>
+
+          <div class="material-properties-section" id="materialPropertiesSection">
+            <div class="material-section-header">
+              <span class="material-section-title"><i class="app-icon" data-lucide="sliders-horizontal"></i> Material Properties</span>
+            </div>
+            <div class="material-gui-host" id="gui-material-container"></div>
+          </div>
+        </div>
+      </div>
     </div>
 
-    <!-- Atlas Sub-Texture / Tile Picker Section -->
-    <div class="atlas-tile-picker-section" id="atlasTilePickerSection" style="display: none">
-      <div class="atlas-tile-picker-header">
-        <span class="atlas-tile-picker-title" id="atlasTilePickerTitle">
-          <i class="app-icon" data-lucide="grid-3x3"></i> Atlas Tiles
-        </span>
-        <button class="dialog-btn-xs" id="btnCloseAtlasTilePicker" title="Close Tiles"><i class="app-icon" data-lucide="x"></i></button>
-      </div>
-      <div class="atlas-tile-picker-grid" id="atlasTilePickerGrid">
-        <!-- Dynamically populated tiles -->
-      </div>
-      <div class="atlas-tile-selected-bar" id="atlasTileSelectedBar" style="display: none">
-        <div class="atlas-tile-selected-preview" id="atlasTileSelectedPreview"></div>
-        <div class="atlas-tile-selected-info">
-          <div class="atlas-tile-selected-name" id="atlasTileSelectedName">Tile Name</div>
-          <div class="atlas-tile-selected-dim" id="atlasTileSelectedDim">32x32px</div>
+    <!-- =================================================================== -->
+    <!-- TAB 2: MATERIAL LIBRARY (SCENE MATERIALS, ASSIGN, CLONE, DELETE)    -->
+    <!-- =================================================================== -->
+    <div id="matPaneLibrary" class="material-tab-pane" role="tabpanel" aria-labelledby="matTabLibrary" hidden>
+      <div class="material-library-section" id="materialLibrarySection">
+        <div class="material-library-header">
+          <span class="material-library-title"><i class="app-icon" data-lucide="palette"></i> Scene Materials (<span id="materialLibraryCount">0</span>)</span>
+          <div class="material-library-header-actions">
+            <button type="button" class="tool-btn-xs tool-btn-primary" id="btnLibraryNewPbr" title="Create a new material in the scene library">
+              <i class="app-icon" data-lucide="plus"></i> New Material
+            </button>
+            <button type="button" class="tool-btn-xs" id="btnLibraryOpenAI" title="Generate a new material with AI Material Assistant">
+              <i class="app-icon" data-lucide="sparkles"></i> AI
+            </button>
+          </div>
         </div>
-        <div class="atlas-tile-selected-actions">
-          <button class="tool-btn-xs tool-btn-primary" id="btnApplyAtlasTileToMaterial" title="Apply this tile to selected mesh material">
-            <i class="app-icon" data-lucide="check"></i> Apply
-          </button>
+
+        <div class="material-library-search-row">
+          <input
+            type="search"
+            id="materialLibrarySearchInput"
+            class="tool-input material-library-search"
+            placeholder="Filter materials by name..."
+            aria-label="Filter scene materials"
+          />
+        </div>
+
+        <div class="material-library-list" id="materialLibraryList">
+          <div class="textures-empty-state">No materials in scene yet. Create a material or generate one with AI Assist.</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- TAB 3: TEXTURES (EMBEDDED TEXTURES & ATLAS TILE PICKER)             -->
+    <!-- =================================================================== -->
+    <div id="matPaneTextures" class="material-tab-pane" role="tabpanel" aria-labelledby="matTabTextures" hidden>
+      <div class="embedded-textures-section" id="embeddedTexturesSection">
+        <div class="embedded-textures-header">
+          <div class="embedded-textures-actions">
+            <button type="button" class="tool-btn-xs" id="btnEmbedAddTexture" title="Embed texture image file"><i class="app-icon" data-lucide="plus"></i> Add Texture</button>
+            <button type="button" class="tool-btn-xs" id="btnEmbedLoadAtlas" title="Load Texture Atlas (Image + JSON/TPS/XML)"><i class="app-icon" data-lucide="grid-3x3"></i> Add Atlas</button>
+          </div>
+        </div>
+        <div class="embedded-textures-gallery" id="embeddedTexturesGallery">
+          <div class="textures-empty-state">No custom textures embedded yet.</div>
+        </div>
+
+        <!-- Atlas Sub-Texture / Tile Picker Section -->
+        <div class="atlas-tile-picker-section" id="atlasTilePickerSection" style="display: none">
+          <div class="atlas-tile-picker-header">
+            <span class="atlas-tile-picker-title" id="atlasTilePickerTitle">
+              <i class="app-icon" data-lucide="grid-3x3"></i> Atlas Tiles
+            </span>
+            <button type="button" class="dialog-btn-xs" id="btnCloseAtlasTilePicker" title="Close Tiles"><i class="app-icon" data-lucide="x"></i></button>
+          </div>
+          <div class="atlas-tile-picker-grid" id="atlasTilePickerGrid">
+            <!-- Dynamically populated tiles -->
+          </div>
+          <div class="atlas-tile-selected-bar" id="atlasTileSelectedBar" style="display: none">
+            <div class="atlas-tile-selected-preview" id="atlasTileSelectedPreview"></div>
+            <div class="atlas-tile-selected-info">
+              <div class="atlas-tile-selected-name" id="atlasTileSelectedName">Tile Name</div>
+              <div class="atlas-tile-selected-dim" id="atlasTileSelectedDim">32x32px</div>
+            </div>
+            <div class="atlas-tile-selected-actions">
+              <button type="button" class="tool-btn-xs tool-btn-primary" id="btnApplyAtlasTileToMaterial" title="Apply this tile to selected mesh material">
+                <i class="app-icon" data-lucide="check"></i> Apply
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- TAB 4: AI ASSIST (AI MATERIAL ASSISTANT)                            -->
+    <!-- =================================================================== -->
+    <div id="matPaneAI" class="material-tab-pane" role="tabpanel" aria-labelledby="matTabAI" hidden>
+      <div class="ai-material-section" id="aiMaterialSection">
+        <div class="ai-material-header">
+          <span class="ai-material-summary-title">
+            <i class="app-icon" data-lucide="sparkles"></i> AI Material Assistant
+          </span>
+          <span class="ai-material-target-badge" id="aiMaterialTargetBadge">Library</span>
+        </div>
+
+        <div class="ai-material-body">
+          <div class="ai-material-mode-row" role="group" aria-label="AI material action mode">
+            <button
+              type="button"
+              class="ai-material-mode-btn is-active"
+              id="btnAiMaterialModeModify"
+              data-mode="modify"
+              aria-pressed="true"
+              title="Modify the selected mesh's active material while preserving unchanged properties and existing textures"
+            >
+              <i class="app-icon" data-lucide="sliders-horizontal"></i> Modify Current
+            </button>
+            <button
+              type="button"
+              class="ai-material-mode-btn"
+              id="btnAiMaterialModeCreate"
+              data-mode="create"
+              aria-pressed="false"
+              title="Create a brand-new material (works with or without a selected mesh)"
+            >
+              <i class="app-icon" data-lucide="plus-circle"></i> Create New
+            </button>
+          </div>
+
+          <textarea
+            id="aiMaterialPromptInput"
+            class="tool-input ai-material-prompt"
+            rows="3"
+            placeholder="Describe a material or edit (e.g. 'weathered brass with patina' or 'make it wetter and darker')..."
+            aria-label="AI material prompt"
+          ></textarea>
+
+          <div class="ai-material-chips" id="aiMaterialQuickChips" aria-label="Quick material presets"></div>
+
+          <div class="ai-material-options-stack">
+            <div class="ai-material-options-row">
+              <label class="ai-material-checkbox-label" title="Allow AI to synthesize seamless offline procedural Albedo, Normal, ORM, and AO maps (with optional weathering overlays)">
+                <input type="checkbox" id="aiMaterialProceduralMaps" checked />
+                <span>Procedural Maps</span>
+              </label>
+              <button
+                type="button"
+                class="tool-btn-xs ai-material-variation-btn"
+                id="btnAiMaterialVariation"
+                title="Generate a fresh procedural pattern variation (new seed) without calling the AI"
+                disabled
+              >
+                <i class="app-icon" data-lucide="shuffle"></i> Variation
+              </button>
+            </div>
+
+            <div class="ai-material-options-row" id="aiMaterialAssignRow">
+              <label class="ai-material-checkbox-label" title="Assign newly created AI material directly to the currently selected mesh(es). Uncheck to only add it to the Material Library.">
+                <input type="checkbox" id="aiMaterialAssignToSelected" checked />
+                <span id="aiMaterialAssignLabel">Assign to selected mesh</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="ai-material-actions-row">
+            <button
+              type="button"
+              class="tool-btn tool-btn-primary ai-material-run-btn"
+              id="btnAiMaterialGenerate"
+              title="Run AI Material Assistant (Ctrl/Cmd + Enter)"
+            >
+              <i class="app-icon" data-lucide="sparkles"></i>
+              <span id="aiMaterialGenerateLabel">Create Material</span>
+            </button>
+            <button
+              type="button"
+              class="tool-action-btn ai-material-stop-btn"
+              id="btnAiMaterialStop"
+              style="display: none"
+              title="Stop AI material generation"
+              aria-label="Stop AI material generation"
+            >
+              <i class="app-icon" data-lucide="square"></i>
+            </button>
+          </div>
+
+          <div class="ai-material-feedback" id="aiMaterialFeedback" role="status" aria-live="polite" style="display: none"></div>
+
+          <div class="ai-material-post-actions" id="aiMaterialPostActions" style="display: none">
+            <button type="button" class="tool-btn-xs" id="btnAiOpenLibraryAfterCreate">
+              <i class="app-icon" data-lucide="palette"></i> View in Library
+            </button>
+          </div>
         </div>
       </div>
     </div>

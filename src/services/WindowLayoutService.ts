@@ -9,12 +9,12 @@ const DOCK_BUTTON_STYLE_STORAGE_KEY = 'mesheditor_dock_button_style';
 const LEGACY_DOCK_VIEW_MODE_STORAGE_KEY = 'mesheditor_dock_view_mode';
 const DOCK_CATEGORY_ORDER: readonly string[] = [
   'Creation',
-  'Generators',
+  'Generic',
   'Materials',
   'Animation',
   'Characters',
   'Optimization',
-  'Generic',
+  'Generators',
 ];
 
 export class WindowLayoutService {
@@ -335,6 +335,7 @@ export class WindowLayoutService {
         });
         // Find if one is already expanded, or take the first open one
         const expanded = openPanels.find((d) => !d.classList.contains('minimized')) || openPanels[0];
+        const wasMinimized = expanded.classList.contains('minimized');
         expanded.classList.remove('minimized');
         const btnMin = expanded.querySelector('.btn-min') as HTMLElement | null;
         if (btnMin) {
@@ -342,6 +343,16 @@ export class WindowLayoutService {
           btnMin.title = 'Minimize';
         }
         this.accordionMinimizeOthers(expanded);
+        if (wasMinimized) {
+          const expandedTool = this.app.getToolByDialogId(expanded.id);
+          if (this.app.isAIGenerating && expandedTool?.isExclusive3DTool) {
+            expandedTool.onUpdateUI?.(this.app);
+          } else if (expandedTool?.onMaximize) {
+            expandedTool.onMaximize(this.app);
+          } else {
+            expandedTool?.onOpen?.(this.app);
+          }
+        }
       }
       if (save) {
         this.app.showToast(
@@ -1378,7 +1389,11 @@ export class WindowLayoutService {
         if (tool?.isExclusive3DTool) {
           this.deactivateOtherExclusiveTools(tool);
         }
-        tool?.onMaximize?.(this.app);
+        if (tool?.onMaximize) {
+          tool.onMaximize(this.app);
+        } else {
+          tool?.onOpen?.(this.app);
+        }
       }
     }
 
@@ -1573,6 +1588,14 @@ export class WindowLayoutService {
         if (this.isCompactViewport() && outliner && outliner.style.display !== 'none') {
           this.applyDialogMinimizedState(outliner, true);
           this.app.getToolByDialogId('dialog-outliner')?.onMinimize?.(this.app);
+        }
+        for (const tool of this.app.editorTools) {
+          if (!tool.dialogId || tool.isExclusive3DTool) continue;
+          const d = this.app.getElement(tool.dialogId);
+          const isOpenAndActive = !!(d && d.style.display !== 'none' && !d.classList.contains('minimized'));
+          if (isOpenAndActive) {
+            tool.onOpen?.(this.app);
+          }
         }
         this.app.updatePanelButtonStates();
         this.app.refreshIcons();

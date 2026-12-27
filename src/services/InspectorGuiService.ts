@@ -7,6 +7,9 @@ export class InspectorGuiService {
   public guiScene!: dat.GUI;
   public guiMesh!: dat.GUI;
   public guiMaterial!: dat.GUI;
+  private guiMaterialBumpFolder: dat.GUI | null = null;
+  private guiMaterialUVFolder: dat.GUI | null = null;
+  private hadSelectedMeshForMaterial: boolean = false;
   public guiAnim!: dat.GUI;
   public guiCreate!: dat.GUI;
   public guiCSG!: dat.GUI;
@@ -76,16 +79,16 @@ export class InspectorGuiService {
     loadBumpTexture: () => this.app.triggerReplaceBumpTexture(),
     generateNormalFromDiffuse: () => {
       this.app.service.generateNormalMapFromActiveTexture();
-      this.updateMaterialGUI();
+      this.app.updateMaterialGUI();
     },
     removeBumpTexture: () => {
       this.app.service.removeBumpTextureFromSelectedMaterial();
-      this.updateMaterialGUI();
+      this.app.updateMaterialGUI();
     },
     replaceTexture: () => this.app.triggerReplaceTexture(),
     removeAlbedoTexture: () => {
       this.app.service.removeTextureFromSelectedMaterial();
-      this.updateMaterialGUI();
+      this.app.updateMaterialGUI();
     },
     newMaterial: () => this.app.service.createNewMaterialForSelected(),
   };
@@ -735,58 +738,10 @@ export class InspectorGuiService {
       .onFinishChange(() => commitMatPropEdit('Change Alpha Cutoff'));
     this.guiMaterial.add(this.materialParams, 'replaceTexture').name('Replace Texture...');
     this.guiMaterial.add(this.materialParams, 'removeAlbedoTexture').name('Remove Texture');
-    this.guiMaterial.add(this.materialParams, 'newMaterial').name('New PBR Material');
-
-    const fBump = this.guiMaterial.addFolder('Bump & Normal Map');
-    this.materialControllers['bumpInfo'] = fBump.add(this.materialParams, 'bumpInfo').name('Map').listen();
-    this.materialControllers['bumpLevel'] = fBump
-      .add(this.materialParams, 'bumpLevel', 0, 5, 0.05)
-      .name('Intensity')
-      .onChange((v: number) => {
-        const mat = this.app.service.getSelectedMaterial();
-        if (mat) beginMatPropEdit(mat);
-        this.app.service.setBumpLevel(v);
-      })
-      .onFinishChange(() => commitMatPropEdit('Change Bump Intensity'));
-    this.materialControllers['invertNormalMapX'] = fBump
-      .add(this.materialParams, 'invertNormalMapX')
-      .name('Invert X')
-      .onChange((v: boolean) => {
-        this.app.service.setInvertNormalMapX(v);
-      });
-    this.materialControllers['invertNormalMapY'] = fBump
-      .add(this.materialParams, 'invertNormalMapY')
-      .name('Invert Y (DirectX)')
-      .onChange((v: boolean) => {
-        this.app.service.setInvertNormalMapY(v);
-      });
-    this.materialControllers['useParallax'] = fBump
-      .add(this.materialParams, 'useParallax')
-      .name('Parallax Mapping')
-      .onChange((v: boolean) => {
-        this.app.service.setUseParallax(v);
-      });
-    this.materialControllers['useParallaxOcclusion'] = fBump
-      .add(this.materialParams, 'useParallaxOcclusion')
-      .name('Parallax Occlusion')
-      .onChange((v: boolean) => {
-        this.app.service.setUseParallaxOcclusion(v);
-      });
-    this.materialControllers['parallaxScaleBias'] = fBump
-      .add(this.materialParams, 'parallaxScaleBias', 0, 0.2, 0.005)
-      .name('Parallax Depth')
-      .onChange((v: number) => {
-        const mat = this.app.service.getSelectedMaterial();
-        if (mat) beginMatPropEdit(mat);
-        this.app.service.setParallaxScaleBias(v);
-      })
-      .onFinishChange(() => commitMatPropEdit('Change Parallax Depth'));
-    fBump.add(this.materialParams, 'loadBumpTexture').name('Load Normal Map...');
-    fBump.add(this.materialParams, 'generateNormalFromDiffuse').name('Generate from Texture');
-    fBump.add(this.materialParams, 'removeBumpTexture').name('Remove Normal Map');
-    fBump.open();
+    this.guiMaterial.add(this.materialParams, 'newMaterial').name('New Material');
 
     const fUV = this.guiMaterial.addFolder('UV Mapping & Texture');
+    this.guiMaterialUVFolder = fUV;
     type TexUVSnap = Array<{
       tex: Texture;
       uOffset: number;
@@ -907,6 +862,56 @@ export class InspectorGuiService {
     fUV.add(this.uvParams, 'cylindrical').name('Cylindrical Wrap UV');
     fUV.add(this.uvParams, 'bakeToMesh').name('Bake UV Scale to Mesh');
     fUV.open();
+
+    const fBump = this.guiMaterial.addFolder('Bump & Normal Map');
+    this.guiMaterialBumpFolder = fBump;
+    this.materialControllers['bumpInfo'] = fBump.add(this.materialParams, 'bumpInfo').name('Map').listen();
+    this.materialControllers['bumpLevel'] = fBump
+      .add(this.materialParams, 'bumpLevel', 0, 5, 0.05)
+      .name('Intensity')
+      .onChange((v: number) => {
+        const mat = this.app.service.getSelectedMaterial();
+        if (mat) beginMatPropEdit(mat);
+        this.app.service.setBumpLevel(v);
+      })
+      .onFinishChange(() => commitMatPropEdit('Change Bump Intensity'));
+    this.materialControllers['invertNormalMapX'] = fBump
+      .add(this.materialParams, 'invertNormalMapX')
+      .name('Invert X')
+      .onChange((v: boolean) => {
+        this.app.service.setInvertNormalMapX(v);
+      });
+    this.materialControllers['invertNormalMapY'] = fBump
+      .add(this.materialParams, 'invertNormalMapY')
+      .name('Invert Y (DirectX)')
+      .onChange((v: boolean) => {
+        this.app.service.setInvertNormalMapY(v);
+      });
+    this.materialControllers['useParallax'] = fBump
+      .add(this.materialParams, 'useParallax')
+      .name('Parallax Mapping')
+      .onChange((v: boolean) => {
+        this.app.service.setUseParallax(v);
+      });
+    this.materialControllers['useParallaxOcclusion'] = fBump
+      .add(this.materialParams, 'useParallaxOcclusion')
+      .name('Parallax Occlusion')
+      .onChange((v: boolean) => {
+        this.app.service.setUseParallaxOcclusion(v);
+      });
+    this.materialControllers['parallaxScaleBias'] = fBump
+      .add(this.materialParams, 'parallaxScaleBias', 0, 0.2, 0.005)
+      .name('Parallax Depth')
+      .onChange((v: number) => {
+        const mat = this.app.service.getSelectedMaterial();
+        if (mat) beginMatPropEdit(mat);
+        this.app.service.setParallaxScaleBias(v);
+      })
+      .onFinishChange(() => commitMatPropEdit('Change Parallax Depth'));
+    fBump.add(this.materialParams, 'loadBumpTexture').name('Load Normal Map...');
+    fBump.add(this.materialParams, 'generateNormalFromDiffuse').name('Generate from Texture');
+    fBump.add(this.materialParams, 'removeBumpTexture').name('Remove Normal Map');
+    fBump.open();
 
     // 4. Primitive Creation GUI
     const containerCreate = document.getElementById('gui-create-container') || document.getElementById('gui-container-create');
@@ -1551,6 +1556,13 @@ export class InspectorGuiService {
   }
 
   public updateMaterialGUI(): void {
+    const hasSelectedMesh = Boolean(this.app.service.selectedMesh && !this.app.service.selectedMesh.isDisposed?.());
+    if (hasSelectedMesh && !this.hadSelectedMeshForMaterial) {
+      this.guiMaterialBumpFolder?.open();
+      this.guiMaterialUVFolder?.open();
+    }
+    this.hadSelectedMeshForMaterial = hasSelectedMesh;
+
     const mat = this.app.service.getSelectedMaterial();
     if (mat) {
       this.materialParams.materialName = mat.name;

@@ -71,6 +71,7 @@
           <a href="#llm-capabilities" class="subnav-pill">LLM-Powered Features</a>
           <a href="#ai-copilot" class="subnav-pill">Human + AI Copilot</a>
           <a href="#ai-asset-pack" class="subnav-pill">AI Asset Pack</a>
+          <a href="#ai-material-assistant" class="subnav-pill">AI Material Assistant</a>
           <a href="#llm-integrations" class="subnav-pill">6 LLM APIs &amp; Local Models</a>
           <a href="#mcp-integration" class="subnav-pill">Live MCP Server</a>
           <a href="#neural-3d" class="subnav-pill">Neural 3D Generators</a>
@@ -99,6 +100,10 @@
             <li>
               <strong>Batch-Generate Cohesive Game Asset Packs (AI Asset Pack):</strong>
               Plan a shared Style Bible and generate entire batches of style-consistent PBR 3D assets in parallel using one-shot Script-First generation, arranged automatically on a non-overlapping Row/Shelf-Packing grid and exportable as a combined <code>.glb</code> or a <code>.zip</code> of individual origin-centered <code>.glb</code> files.
+            </li>
+            <li>
+              <strong>AI Material Assistant (Material Panel &rarr; AI Assist):</strong>
+              Generate PBR materials from natural-language prompts saved straight to the file's Material Library or modify an existing material non-destructively with optional offline procedural 4-map synthesis, 7 weathering overlays, 1-click seed Variation, and full Undo/Redo.
             </li>
             <li>
               <strong>AI Texture Generator:</strong>
@@ -604,6 +609,69 @@
               <span class="card-tag">Single-Asset Re-Roll</span>
               <span class="card-tag">Pause / Cancel</span>
               <span class="card-tag">Combined GLB &amp; Individual ZIP</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+
+    <!-- =========================================================================
+         AI MATERIAL ASSISTANT & 4-TAB MATERIAL LIBRARY
+         ========================================================================= -->
+    <section id="ai-material-assistant" class="section" style="background: rgba(16, 21, 30, 0.32); border-top: 1px solid var(--border-color);">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-tag">AI Material Assistant &bull; Tools &rarr; Materials &rarr; Material</span>
+          <h2 class="section-title">Create &amp; Refine PBR Materials in Plain English.</h2>
+          <p class="section-desc">
+            Built directly into the 4-tab <strong>Material</strong> panel (<strong>Active</strong>, <strong>Library</strong>, <strong>Textures</strong>, <strong>AI Assist</strong>), the <strong>AI Material Assistant</strong> turns short natural-language descriptions into physically based materials&mdash;complete with offline procedural Albedo, Normal, ORM, and AO maps, weathering overlays, 1-click seed variation, and full atomic Undo/Redo.
+          </p>
+        </div>
+
+        <div class="ai-feature-card-grid">
+          <div class="feature-card">
+            <div class="card-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"></path></svg>
+            </div>
+            <h3 class="card-title">Create New (Mesh Optional) &amp; Modify Current</h3>
+            <p class="card-desc">
+              Switch between <strong>Create New</strong> and <strong>Modify Current</strong>&mdash;or start from 8 quick-prompt chips. <strong>Create New</strong> works even in an empty scene (saving directly to the <strong>Material Library</strong>) or assigns immediately to selected mesh(es). <strong>Modify Current</strong> inspects the active material and applies targeted edits while preserving unchanged properties and existing textures, automatically upgrading legacy <code>StandardMaterial</code>s to PBR.
+            </p>
+            <div class="card-tags">
+              <span class="card-tag">Works Without Mesh</span>
+              <span class="card-tag">Preserves Textures</span>
+              <span class="card-tag">8 Quick Presets</span>
+            </div>
+          </div>
+
+          <div class="feature-card">
+            <div class="card-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
+            </div>
+            <h3 class="card-title">Full PBR Suite, 27 Patterns &amp; 7 Weathering Overlays</h3>
+            <p class="card-desc">
+              Prompts control Albedo, Emissive, Roughness, Metallic, Clearcoat, Sheen, Anisotropy, Subsurface Translucency, Transmission/IOR, Parallax, and UV tiling. With <strong>Procedural Maps</strong> enabled, the assistant synthesizes seamless offline 4-map PBR sets across <strong>27 procedural patterns</strong> (wood, stone, brick, carbon, leather, fabric, marble, scales, and more) layered with <strong>7 weathering overlays</strong>: <code>rust</code>, <code>moss</code>, <code>dirt</code>, <code>scratches</code>, <code>patina</code>, <code>dust</code>, and <code>wear</code>.
+            </p>
+            <div class="card-tags">
+              <span class="card-tag">27 Procedural Patterns</span>
+              <span class="card-tag">7 Weathering Overlays</span>
+              <span class="card-tag">Clearcoat / Sheen / IOR</span>
+            </div>
+          </div>
+
+          <div class="feature-card">
+            <div class="card-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 3 21 3 21 8"></polyline><line x1="4" y1="20" x2="21" y2="3"></line><polyline points="21 16 21 21 16 21"></polyline><line x1="15" y1="15" x2="21" y2="21"></line><line x1="4" y1="4" x2="9" y2="9"></line></svg>
+            </div>
+            <h3 class="card-title">1-Click Seed Variation &amp; Independent-UV Cloning</h3>
+            <p class="card-desc">
+              Click <strong>Variation</strong> to instantly re-roll a procedural material&rsquo;s pattern seed offline without making another LLM call. Browse, filter, and assign all scene materials (including unused AI palettes) in the <strong>Library</strong> tab, or use <strong>Clone &amp; Apply</strong> to duplicate a shared material with independent per-mesh UV tiling and offsets while reusing GPU image data&mdash;all fully undoable with <kbd>Ctrl</kbd>/<kbd>Cmd+Z</kbd>.
+            </p>
+            <div class="card-tags">
+              <span class="card-tag">Instant Seed Re-Roll</span>
+              <span class="card-tag">Material Library</span>
+              <span class="card-tag">Independent-UV Clone</span>
             </div>
           </div>
         </div>

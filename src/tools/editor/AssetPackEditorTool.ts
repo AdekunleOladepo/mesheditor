@@ -199,10 +199,28 @@ export class AssetPackEditorTool extends AbstractEditorTool {
       app.openSettingsModal?.('ai');
     });
 
-    // Tabs
+    // Tabs (click + WAI-ARIA keyboard navigation)
+    const tabOrder: AssetPackTab[] = ['brief', 'assets', 'export'];
     this.getEl(app, 'assetPackTabBrief')?.addEventListener('click', () => this.switchTab(app, 'brief'));
     this.getEl(app, 'assetPackTabAssets')?.addEventListener('click', () => this.switchTab(app, 'assets'));
     this.getEl(app, 'assetPackTabExport')?.addEventListener('click', () => this.switchTab(app, 'export'));
+    this.getEl(app, 'assetPackTabsBar')?.addEventListener('keydown', (e: KeyboardEvent) => {
+      const currentIndex = tabOrder.indexOf(this.activeTab);
+      let nextIndex = -1;
+      if (e.key === 'ArrowRight') {
+        nextIndex = (currentIndex + 1) % tabOrder.length;
+      } else if (e.key === 'ArrowLeft') {
+        nextIndex = (currentIndex - 1 + tabOrder.length) % tabOrder.length;
+      } else if (e.key === 'Home') {
+        nextIndex = 0;
+      } else if (e.key === 'End') {
+        nextIndex = tabOrder.length - 1;
+      }
+      if (nextIndex >= 0) {
+        e.preventDefault();
+        this.switchTab(app, tabOrder[nextIndex], true);
+      }
+    });
     this.getEl(app, 'btnAssetPackBackToBrief')?.addEventListener('click', () => this.switchTab(app, 'brief'));
 
     // Settings Inputs (Brief & Quick Concurrency)
@@ -430,7 +448,7 @@ export class AssetPackEditorTool extends AbstractEditorTool {
     });
   }
 
-  public switchTab(app: any, tab: AssetPackTab): void {
+  public switchTab(app: any, tab: AssetPackTab, focusTab = false): void {
     this.activeTab = tab;
     const tabs: Array<{ key: AssetPackTab; btnId: string; paneId: string }> = [
       { key: 'brief', btnId: 'assetPackTabBrief', paneId: 'assetPackPaneBrief' },
@@ -438,16 +456,25 @@ export class AssetPackEditorTool extends AbstractEditorTool {
       { key: 'export', btnId: 'assetPackTabExport', paneId: 'assetPackPaneExport' },
     ];
     for (const t of tabs) {
-      const btn = this.getEl(app, t.btnId);
+      const btn = this.getEl<HTMLButtonElement>(app, t.btnId);
       const pane = this.getEl(app, t.paneId);
       const isSelected = t.key === tab;
       if (btn) {
         btn.classList.toggle('active', isSelected);
         btn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+        btn.tabIndex = isSelected ? 0 : -1;
+        if (isSelected && focusTab) {
+          btn.focus();
+        }
       }
       if (pane) {
-        pane.style.display = isSelected ? 'flex' : 'none';
+        pane.hidden = !isSelected;
+        pane.style.display = '';
       }
+    }
+    const body = this.getEl(app, 'assetPackDialogBody');
+    if (body) {
+      body.scrollTop = 0;
     }
     if (tab === 'export') {
       this.renderLayoutSummary(app);

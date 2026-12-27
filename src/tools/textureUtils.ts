@@ -57,6 +57,25 @@ export interface ColorGradientSpec {
   strength?: number;
 }
 
+export type ProceduralWeatheringType =
+  | 'rust'
+  | 'moss'
+  | 'dirt'
+  | 'scratches'
+  | 'patina'
+  | 'dust'
+  | 'wear';
+
+export interface ProceduralWeatheringSpec {
+  type: ProceduralWeatheringType;
+  /** Weathering coverage / intensity in [0, 1] (default 0.35). */
+  amount?: number;
+  /** Optional hex color tint override for the weathering layer. */
+  color?: string;
+  /** Optional pattern frequency multiplier (default 1.0). */
+  scale?: number;
+}
+
 export interface PbrTextureSynthesisOptions {
   type: ProceduralTextureType;
   primaryColor?: string;
@@ -64,6 +83,7 @@ export interface PbrTextureSynthesisOptions {
   accentColor?: string;
   palette?: string[];
   colorGradient?: ColorGradientSpec;
+  weathering?: ProceduralWeatheringSpec;
   scale?: number;
   size?: number;
   baseRoughness?: number;
@@ -160,6 +180,8 @@ export interface CanonicalPresetOverrides {
   anisotropyAngleRad?: number;
   subsurfaceTranslucency?: number;
   subsurfaceTintHex?: string;
+  transmission?: number;
+  alpha?: number;
   ior?: number;
 }
 
@@ -684,13 +706,28 @@ export function applyCanonicalPbrPreset(
     pbr.subSurface.isTranslucencyEnabled = false;
   }
 
-  if (preset?.transmission && preset.transmission > 0) {
+  const targetTransmission =
+    overrides.transmission !== undefined
+      ? Math.max(0, Math.min(1, overrides.transmission))
+      : preset?.transmission;
+  if (targetTransmission !== undefined && targetTransmission > 0) {
     pbr.subSurface.isRefractionEnabled = true;
-    pbr.subSurface.refractionIntensity = preset.transmission;
-    pbr.subSurface.indexOfRefraction = preset.ior ?? 1.5;
-    if (preset.alpha !== undefined && pbr.alpha === 1) {
+    pbr.subSurface.refractionIntensity = targetTransmission;
+    pbr.subSurface.indexOfRefraction = Math.max(
+      1.0,
+      Math.min(2.333, overrides.ior ?? preset?.ior ?? pbr.indexOfRefraction ?? 1.5)
+    );
+    if (overrides.alpha !== undefined) {
+      pbr.alpha = Math.max(0, Math.min(1, overrides.alpha));
+    } else if (preset?.alpha !== undefined && pbr.alpha === 1) {
       pbr.alpha = preset.alpha;
     }
+  } else if (overrides.transmission === 0) {
+    pbr.subSurface.isRefractionEnabled = false;
+    pbr.subSurface.refractionIntensity = 0;
+  }
+  if (overrides.alpha !== undefined && !(targetTransmission && targetTransmission > 0)) {
+    pbr.alpha = Math.max(0, Math.min(1, overrides.alpha));
   }
 
   return preset;
@@ -1246,6 +1283,149 @@ export function synthesizePbrTextureBuffers(opts: PbrTextureSynthesisOptions): P
     }
   }
 
+  // Optional Phase 2 procedural weathering overlay (rust, moss, dirt, scratches, patina, dust, wear)
+  const weatheringSpec = opts.weathering;
+  const weatheringAmount =
+    weatheringSpec && typeof weatheringSpec.type === 'string'
+      ? Math.max(0, Math.min(1, weatheringSpec.amount ?? 0.35))
+      : 0;
+  let weatheringMask: Float32Array | null = null;
+  let weatheringDetail: Float32Array | null = null;
+  let weatheringPaletteRgb: Array<[number, number, number]> = [];
+  let weatheringTargetRough = 0.88;
+
+  if (weatheringSpec && weatheringAmount > 0.001) {
+    const wType = weatheringSpec.type;
+    const wScale = Math.max(0.25, weatheringSpec.scale ?? 1.0) * scale;
+    const wSeed = seed + 23003;
+    weatheringMask = new Float32Array(pixelCount);
+    weatheringDetail = new Float32Array(pixelCount);
+
+    const customHex = weatheringSpec.color ? normalizeHexString(weatheringSpec.color) : null;
+    const defaultPalettes: Record<ProceduralWeatheringType, [string, string, string]> = {
+      rust: ['#5e2612', '#8f3f1c', '#be6228'],
+      moss: ['#2c4720', '#44682b', '#638538'],
+      dirt: ['#382e24', '#524436', '#6b5b49'],
+      scratches: ['#9aa0a6', '#c2c7cc', '#dfe3e6'],
+      patina: ['#356b5d', '#4f917f', '#72b5a2'],
+      dust: ['#8f8a80', '#aba599', '#c4beb2'],
+      wear: ['#8c877f', '#b2aba0', '#ccc6bc'],
+    };
+    const defaultRoughness: Record<ProceduralWeatheringType, number> = {
+      rust: 0.88,
+      moss: 0.92,
+      dirt: 0.91,
+      scratches: 0.24,
+      patina: 0.76,
+      dust: 0.9,
+      wear: 0.56,
+    };
+    weatheringTargetRough = defaultRoughness[wType] ?? 0.85;
+    if (customHex) {
+      weatheringPaletteRgb = [
+        hexToRgb(deriveTonalHex(customHex, 0.78)),
+        hexToRgb(customHex),
+        hexToRgb(deriveTonalHex(customHex, 1.18)),
+      ];
+    } else {
+      weatheringPaletteRgb = (defaultPalettes[wType] || defaultPalettes.dirt).map((h) => hexToRgb(h));
+    }
+
+    // Precompute height-aware weathering mask and perturb surface height BEFORE normal/AO pass
+    const baseHeights = new Float32Array(heights);
+    for (let y = 0; y < size; y++) {
+      const v = (y / size) * wScale;
+      for (let x = 0; x < size; x++) {
+        const u = (x / size) * wScale;
+        const i = y * size + x;
+        const h = baseHeights[i];
+
+        let rawMask = 0;
+        let detailVal = 0.5;
+
+        if (wType === 'scratches') {
+          const s1 = evalBands(
+            u,
+            v,
+            [
+              { freq: 14, amp: 0.65, stretchX: 4.5, stretchY: 0.35, ridge: true },
+              { freq: 38, amp: 0.35, stretchX: 6.0, stretchY: 0.4, ridge: true },
+            ],
+            wSeed
+          );
+          const s2 = evalBands(
+            u,
+            v,
+            [
+              { freq: 12, amp: 0.6, stretchX: 0.4, stretchY: 4.2, ridge: true },
+              { freq: 32, amp: 0.4, stretchX: 0.5, stretchY: 5.5, ridge: true },
+            ],
+            wSeed + 911
+          );
+          const scratchPeak = Math.max(s1, s2 * 0.92);
+          const threshold = 0.9 - weatheringAmount * 0.36;
+          rawMask = Math.max(0, Math.min(1, (scratchPeak - threshold) / Math.max(0.06, 1 - threshold)));
+          detailVal = scratchPeak;
+          // Carve subtle scratch groove into surface height
+          heights[i] = Math.max(0, h - rawMask * 0.16);
+        } else {
+          const macro = evalBands(
+            u,
+            v,
+            [
+              { freq: 3, amp: 0.55 },
+              { freq: 9, amp: 0.3 },
+              { freq: 24, amp: 0.15 },
+            ],
+            wSeed
+          );
+          const micro = evalBands(
+            u,
+            v,
+            [
+              { freq: 18, amp: 0.6 },
+              { freq: 48, amp: 0.4 },
+            ],
+            wSeed + 409
+          );
+          detailVal = micro;
+
+          let bias = 0;
+          if (wType === 'moss' || wType === 'dirt' || wType === 'patina') {
+            // Settle preferentially in crevices / lower surface height
+            bias = (1 - h) * 0.38;
+          } else if (wType === 'wear') {
+            // Concentrate on raised ridges / exposed high points
+            bias = h * 0.42;
+          } else if (wType === 'rust') {
+            bias = (1 - h) * 0.22 + (micro - 0.5) * 0.18;
+          } else {
+            // dust: broad soft accumulation with mild crevice gathering
+            bias = (1 - h) * 0.18;
+          }
+
+          const score = macro * 0.78 + micro * 0.22 + bias;
+          const threshold = 0.92 - weatheringAmount * 0.68;
+          const softness = wType === 'dust' ? 0.32 : 0.18;
+          rawMask = Math.max(0, Math.min(1, (score - threshold) / softness));
+          // Scale peak opacity smoothly with weatheringAmount so subtle amounts stay subtle
+          rawMask *= Math.min(1, 0.35 + weatheringAmount * 0.75);
+
+          if (wType === 'rust') {
+            heights[i] = Math.max(0, Math.min(1, h - rawMask * 0.08 + (micro - 0.5) * rawMask * 0.14));
+          } else if (wType === 'moss') {
+            heights[i] = Math.max(0, Math.min(1, h + rawMask * 0.14 + (micro - 0.5) * rawMask * 0.1));
+          } else if (wType === 'dirt' || wType === 'patina') {
+            heights[i] = Math.max(0, Math.min(1, h + (micro - 0.45) * rawMask * 0.06));
+          }
+        }
+
+        weatheringMask[i] = rawMask;
+        weatheringDetail[i] = detailVal;
+      }
+    }
+  }
+
   const albedoRgba = new Uint8ClampedArray(pixelCount * 4);
   const normalRgba = new Uint8ClampedArray(pixelCount * 4);
   const ormRgba = new Uint8ClampedArray(pixelCount * 4);
@@ -1295,6 +1475,16 @@ export function synthesizePbrTextureBuffers(opts: PbrTextureSynthesisOptions): P
         ];
       }
 
+      const wBlend = weatheringMask ? weatheringMask[i] : 0;
+      if (wBlend > 0.001 && weatheringDetail && weatheringPaletteRgb.length > 0) {
+        const wCol = mixPalette(weatheringPaletteRgb, weatheringDetail[i]);
+        rgb = [
+          rgb[0] * (1 - wBlend) + wCol[0] * wBlend,
+          rgb[1] * (1 - wBlend) + wCol[1] * wBlend,
+          rgb[2] * (1 - wBlend) + wCol[2] * wBlend,
+        ];
+      }
+
       // Skip [30,240] compression only for metals with explicitly dark/bright palette accents if needed; still guard against pure 0/255
       albedoRgba[idx] = clampAlbedoByte(rgb[0]);
       albedoRgba[idx + 1] = clampAlbedoByte(rgb[1]);
@@ -1314,14 +1504,19 @@ export function synthesizePbrTextureBuffers(opts: PbrTextureSynthesisOptions): P
       // 3. Independent Roughness / ORM maps
       // Relative multiplier in [1 - roughVar, 1.0] for Babylon scalar * green channel compatibility
       const roughCentered = roughField[i] * 0.7 + (1 - hCenter) * 0.3;
-      const absRough = Math.max(0.04, Math.min(0.98, baseRoughness + (roughCentered - 0.5) * roughVar));
+      let absRough = Math.max(0.04, Math.min(0.98, baseRoughness + (roughCentered - 0.5) * roughVar));
+      let ormGreen = Math.max(0.25, Math.min(1.0, 1.0 - roughVar * (1.0 - roughCentered)));
+      if (wBlend > 0.001) {
+        absRough = Math.max(0.04, Math.min(0.98, absRough * (1 - wBlend) + weatheringTargetRough * wBlend));
+        const targetOrmG = baseRoughness > 0.05 ? Math.min(1.0, Math.max(0.2, weatheringTargetRough / baseRoughness)) : 1.0;
+        ormGreen = Math.max(0.2, Math.min(1.0, ormGreen * (1 - wBlend) + targetOrmG * wBlend));
+      }
       const absRoughByte = Math.round(absRough * 255);
       roughnessRgba[idx] = absRoughByte;
       roughnessRgba[idx + 1] = absRoughByte;
       roughnessRgba[idx + 2] = absRoughByte;
       roughnessRgba[idx + 3] = 255;
 
-      const ormGreen = Math.max(0.25, Math.min(1.0, 1.0 - roughVar * (1.0 - roughCentered)));
       ormRgba[idx] = aoByte;
       ormRgba[idx + 1] = Math.round(ormGreen * 255);
       ormRgba[idx + 2] = metalByte;
@@ -1791,32 +1986,41 @@ export function attachPbrTextureSetToMaterial(
   options: {
     uScale?: number;
     vScale?: number;
+    uOffset?: number;
+    vOffset?: number;
     bumpLevel?: number;
     aoStrength?: number;
     attachRoughnessOrm?: boolean;
+    replaceBump?: boolean;
   } = {}
 ): void {
   const scene = mat.getScene();
   const uScale = options.uScale ?? 1;
   const vScale = options.vScale ?? 1;
+  const uOffset = options.uOffset ?? 0;
+  const vOffset = options.vOffset ?? 0;
 
   const albedoTex = new Texture(texSet.albedoDataUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
   albedoTex.name = `${baseName}_albedo.png`;
   albedoTex.hasAlpha = false;
   albedoTex.uScale = uScale;
   albedoTex.vScale = vScale;
+  albedoTex.uOffset = uOffset;
+  albedoTex.vOffset = vOffset;
   mat.useAlphaFromAlbedoTexture = false;
   if (mat.alpha >= 0.999) {
     mat.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
   }
   mat.albedoTexture = albedoTex;
 
-  if (!mat.bumpTexture && texSet.normalDataUrl) {
+  if ((options.replaceBump || !mat.bumpTexture) && texSet.normalDataUrl) {
     const normTex = new Texture(texSet.normalDataUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
     normTex.name = `${baseName}_normal.png`;
     normTex.hasAlpha = false;
     normTex.uScale = uScale;
     normTex.vScale = vScale;
+    normTex.uOffset = uOffset;
+    normTex.vOffset = vOffset;
     if (options.bumpLevel !== undefined) {
       normTex.level = options.bumpLevel;
     }
@@ -1829,6 +2033,8 @@ export function attachPbrTextureSetToMaterial(
     ormTex.hasAlpha = false;
     ormTex.uScale = uScale;
     ormTex.vScale = vScale;
+    ormTex.uOffset = uOffset;
+    ormTex.vOffset = vOffset;
     mat.metallicTexture = ormTex;
     mat.useRoughnessFromMetallicTextureGreen = true;
     mat.useMetallnessFromMetallicTextureBlue = false;
@@ -1841,6 +2047,8 @@ export function attachPbrTextureSetToMaterial(
     aoTex.hasAlpha = false;
     aoTex.uScale = uScale;
     aoTex.vScale = vScale;
+    aoTex.uOffset = uOffset;
+    aoTex.vOffset = vOffset;
     mat.ambientTexture = aoTex;
     mat.useAmbientInGrayScale = true;
     mat.ambientTextureStrength = options.aoStrength ?? 0.72;

@@ -13,7 +13,8 @@
     <div class="shader-studio-progress-fill"></div>
   </div>
 
-  <div class="dialog-body shader-studio-body">
+  <!-- Persistent Mode Switcher & Session Shader Controls -->
+  <div class="shader-studio-top-controls">
     <!-- Row 1: Clear Mode Switcher (Material Shader vs Post-Process FX) -->
     <div class="shader-studio-mode-bar" role="group" aria-label="Shader Mode">
       <button
@@ -83,17 +84,59 @@
       <!-- Built-in Preset Popup Menu opened by (+) -->
       <div class="ai-quick-select-menu" id="shaderStudioPresetMenu" style="display: none;" role="listbox"></div>
     </div>
+  </div>
 
-    <!-- Row 3: Clear Section Tabs -->
-    <div class="shader-studio-tabs" role="tablist" aria-label="Shader Studio Sections">
-      <button type="button" id="shaderTabChat" class="shader-studio-tab active" title="AI Shader Chat">Chat</button>
-      <button type="button" id="shaderTabParams" class="shader-studio-tab" title="Presets &amp; Live Uniforms">Params</button>
-      <button type="button" id="shaderTabCode" class="shader-studio-tab" title="GLSL Code &amp; Shadertoy">GLSL Code</button>
-      <button type="button" id="shaderTabExport" class="shader-studio-tab" title="Bake Texture &amp; Multi-Platform Export (.zip)">Export</button>
-    </div>
+  <!-- Section Tabs -->
+  <div class="shader-studio-tabs" id="shaderStudioTabsBar" role="tablist" aria-label="Shader Studio Sections">
+    <button
+      type="button"
+      id="shaderTabChat"
+      class="shader-studio-tab active"
+      role="tab"
+      aria-selected="true"
+      tabindex="0"
+      title="AI Shader Chat"
+    >
+      <span class="shader-studio-tab-label">Chat</span>
+    </button>
+    <button
+      type="button"
+      id="shaderTabParams"
+      class="shader-studio-tab"
+      role="tab"
+      aria-selected="false"
+      tabindex="-1"
+      title="Presets &amp; Live Uniforms"
+    >
+      <span class="shader-studio-tab-label">Params</span>
+    </button>
+    <button
+      type="button"
+      id="shaderTabCode"
+      class="shader-studio-tab"
+      role="tab"
+      aria-selected="false"
+      tabindex="-1"
+      title="GLSL Code &amp; Shadertoy"
+    >
+      <span class="shader-studio-tab-label">GLSL Code</span>
+    </button>
+    <button
+      type="button"
+      id="shaderTabExport"
+      class="shader-studio-tab"
+      role="tab"
+      aria-selected="false"
+      tabindex="-1"
+      title="Bake Texture &amp; Multi-Platform Export (.zip)"
+    >
+      <span class="shader-studio-tab-label">Export</span>
+    </button>
+  </div>
 
+  <div class="dialog-body shader-studio-body" id="shaderStudioDialogBody">
     <!-- TAB 1: AI CHAT -->
-    <div id="shaderPaneChat" class="shader-studio-pane" style="display: flex;">
+    <div id="shaderPaneChat" class="shader-studio-pane" role="tabpanel" aria-labelledby="shaderTabChat">
       <div id="shaderStudioChatLog" class="shader-studio-chat-log">
         <div class="shader-chat-msg assistant">Describe a shader or paste a Shadertoy snippet. Use the sparkles button below for example prompts.</div>
       </div>
@@ -169,7 +212,7 @@
     </div>
 
     <!-- TAB 2: LIVE UNIFORM PARAMETERS -->
-    <div id="shaderPaneParams" class="shader-studio-pane" style="display: none;">
+    <div id="shaderPaneParams" class="shader-studio-pane" role="tabpanel" aria-labelledby="shaderTabParams" hidden>
       <div class="tool-control-group">
         <label class="tool-label">Live Uniform Parameters</label>
         <div id="shaderStudioUniformsContainer" class="shader-studio-uniforms-box">
@@ -179,7 +222,7 @@
     </div>
 
     <!-- TAB 3: GLSL CODE & SHADERTOY -->
-    <div id="shaderPaneCode" class="shader-studio-pane" style="display: none;">
+    <div id="shaderPaneCode" class="shader-studio-pane" role="tabpanel" aria-labelledby="shaderTabCode" hidden>
       <div class="tool-control-group">
         <label class="tool-label" for="shaderStudioNameInput">Shader Name</label>
         <div class="tool-row" style="gap: 4px;">
@@ -217,7 +260,7 @@
     </div>
 
     <!-- TAB 4: MULTI-PLATFORM EXPORT & BAKE -->
-    <div id="shaderPaneExport" class="shader-studio-pane" style="display: none;">
+    <div id="shaderPaneExport" class="shader-studio-pane" role="tabpanel" aria-labelledby="shaderTabExport" hidden>
       <!-- BONUS: BAKE TO TEXTURE (GLB-READY, Material Mode Only) -->
       <div id="shaderStudioBakeSection" class="shader-studio-bake-card">
         <div class="tool-row" style="margin-bottom: 6px;">

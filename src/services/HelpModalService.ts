@@ -613,7 +613,7 @@ export class HelpModalService {
         this.openToolDialogFromHelp('dialog-facet', 'Facet & Vertex Editor');
         break;
       case 'open-material':
-        this.openToolDialogFromHelp('dialog-material', 'Material & Texture');
+        this.openToolDialogFromHelp('dialog-material', 'Material');
         break;
       case 'open-texture-paint':
         this.openToolDialogFromHelp('dialog-texture-paint', '3D Texture Painter');

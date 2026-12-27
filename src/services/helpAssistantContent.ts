@@ -330,7 +330,7 @@ export const HELP_TOUR_STEPS: HelpTourStep[] = [
     fallbackSelector: '#dockToolBar',
     placement: 'left',
     description:
-      'Materials covers surface lookdev and texturing: Material & Texture, UV Unwrap & Texel Density, Normal & AO Baker, 3D Texture Painter, Decal Painter, AI Texture Generator, and AI Shader Studio.',
+      'Materials covers surface lookdev and texturing: Material (with Active, Library, Textures & AI Assist tabs), UV Unwrap & Texel Density, Normal & AO Baker, 3D Texture Painter, Decal Painter, AI Texture Generator, and AI Shader Studio.',
     tip: 'Run UV Unwrap before 3D Texture Painting or Normal/AO Baking for crisp, distortion-free textures.',
     prepare: {
       selectDockCategory: 'Materials',
@@ -749,7 +749,7 @@ export const HELP_ASSISTANT_TOPICS: HelpTopicDefinition[] = [
       },
       {
         action: 'open-material',
-        label: 'Open Material & Texture',
+        label: 'Open Material',
         icon: 'palette',
         variant: 'secondary',
       },
@@ -778,11 +778,11 @@ export const HELP_ASSISTANT_TOPICS: HelpTopicDefinition[] = [
             tip: 'If the arrows appear far away from an object, click Actions → Center Pivot.',
           },
           {
-            title: 'Change Colors, Shine & Surfaces',
+            title: 'Change Colors, Shine & Surfaces (or Use AI Assist)',
             badge: 'Materials',
             icon: 'palette',
             descriptionHtml:
-              'Open <strong>Material &amp; Texture</strong> to pick a color, adjust shininess (<em>Roughness</em>) or metal look (<em>Metallic</em>), or upload your own surface image.',
+              'Open <strong>Material</strong> to inspect the active surface, browse the <strong>Library</strong> tab, upload textures, or switch to <strong>AI Assist</strong> to create weathered PBR materials from text (even in an empty scene) and refine existing materials non-destructively. Use <strong>Clone &amp; Apply</strong> when multiple meshes share a material and need independent UV tiling.',
             actions: [{ action: 'open-material', label: 'Open Materials', icon: 'palette' }],
           },
           {
@@ -1084,7 +1084,7 @@ export const HELP_ASSISTANT_TOPICS: HelpTopicDefinition[] = [
         variant: 'secondary',
       },
     ],
-    keywords: ['collaborate', 'update', 'refine', 'iterate', 'select', '3d view', 'camera', 'screenshot', 'undo', 'ai texture', 'modify with ai'],
+    keywords: ['collaborate', 'update', 'refine', 'iterate', 'select', '3d view', 'camera', 'screenshot', 'undo', 'ai texture', 'ai material', 'material library', 'weathering', 'modify with ai'],
     sections: [
       {
         title: 'The Co-Creation Workflow',
@@ -1122,16 +1122,24 @@ export const HELP_ASSISTANT_TOPICS: HelpTopicDefinition[] = [
         ],
       },
       {
-        title: 'AI Surface Textures Without Changing Shape',
+        title: 'AI Materials & Surface Textures Without Changing Shape',
         icon: 'palette',
         layout: 'grid',
         items: [
+          {
+            title: 'AI Material Assistant (Material → AI Assist)',
+            badge: 'Create & Edit PBR',
+            icon: 'sparkles',
+            descriptionHtml:
+              'Open <strong>Material → AI Assist</strong> to describe a brand-new PBR material (works even without a mesh selected — saved straight to the <strong>Library</strong> tab) or choose <strong>Modify Current</strong> to tweak an existing material (e.g. <em>"make it wet and glossy"</em> or <em>"add oxidized rust"</em>). Includes offline procedural maps, 7 weathering overlays, 1-click seed <strong>Variation</strong>, and full Undo/Redo.',
+            actions: [{ action: 'open-material', label: 'Open Material & AI Assist', icon: 'sparkles' }],
+          },
           {
             title: 'AI Texture Generator',
             badge: 'Materials Menu',
             icon: 'image',
             descriptionHtml:
-              'Happy with your 3D shape and only want new surface art (like mossy bark, worn leather, or sci-fi metal panels)? Open <strong>Tools → Materials → AI Texture Generator</strong> to create seamless PBR textures and apply them with one click.',
+              'Happy with your 3D shape and only want new image-based surface art (like mossy bark, worn leather, or sci-fi metal panels)? Open <strong>Tools → Materials → AI Texture Generator</strong> to create seamless PBR textures and apply them with one click.',
             actions: [{ action: 'open-ai-texture', label: 'Open AI Texture Generator', icon: 'image' }],
           },
           {

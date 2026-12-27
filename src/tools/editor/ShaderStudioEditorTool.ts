@@ -74,6 +74,7 @@ export class ShaderStudioEditorTool extends AbstractEditorTool {
   private lastBakedDataUrl: string = '';
   private lastExportBundle: ShaderExportBundle | null = null;
   private activeExportFileIndex = 0;
+  private activeTabId = 'shaderTabChat';
 
   private cloneDef(def: ShaderDefinition): ShaderDefinition {
     return {
@@ -405,13 +406,30 @@ export class ShaderStudioEditorTool extends AbstractEditorTool {
       this.switchMode(app, 'postprocess');
     });
 
-    // Primary tabs
+    // Primary tabs (click + WAI-ARIA keyboard navigation)
     const tabIds = ['shaderTabChat', 'shaderTabParams', 'shaderTabCode', 'shaderTabExport'];
     for (const btnId of tabIds) {
       this.getEl(app, btnId)?.addEventListener('click', () => {
         this.activateTab(app, btnId);
       });
     }
+    this.getEl(app, 'shaderStudioTabsBar')?.addEventListener('keydown', (e: KeyboardEvent) => {
+      const currentIndex = tabIds.indexOf(this.activeTabId);
+      let nextIndex = -1;
+      if (e.key === 'ArrowRight') {
+        nextIndex = (currentIndex + 1) % tabIds.length;
+      } else if (e.key === 'ArrowLeft') {
+        nextIndex = (currentIndex - 1 + tabIds.length) % tabIds.length;
+      } else if (e.key === 'Home') {
+        nextIndex = 0;
+      } else if (e.key === 'End') {
+        nextIndex = tabIds.length - 1;
+      }
+      if (nextIndex >= 0) {
+        e.preventDefault();
+        this.activateTab(app, tabIds[nextIndex], true);
+      }
+    });
 
     // Mode-filtered Session Shader <select>
     this.getEl<HTMLSelectElement>(app, 'shaderStudioSessionSelect')?.addEventListener('change', (ev) => {
@@ -657,19 +675,35 @@ export class ShaderStudioEditorTool extends AbstractEditorTool {
     }
   }
 
-  private activateTab(app: any, activeBtnId: string): void {
+  private activateTab(app: any, activeBtnId: string, focusTab = false): void {
     const map: Record<string, string> = {
       shaderTabChat: 'shaderPaneChat',
       shaderTabParams: 'shaderPaneParams',
       shaderTabCode: 'shaderPaneCode',
       shaderTabExport: 'shaderPaneExport',
     };
+    if (!(activeBtnId in map)) return;
+    this.activeTabId = activeBtnId;
     for (const [btnId, paneId] of Object.entries(map)) {
-      const btn = this.getEl(app, btnId);
+      const btn = this.getEl<HTMLButtonElement>(app, btnId);
       const pane = this.getEl(app, paneId);
       const isActive = btnId === activeBtnId;
-      btn?.classList.toggle('active', isActive);
-      if (pane) pane.style.display = isActive ? 'flex' : 'none';
+      if (btn) {
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-selected', String(isActive));
+        btn.tabIndex = isActive ? 0 : -1;
+        if (isActive && focusTab) {
+          btn.focus();
+        }
+      }
+      if (pane) {
+        pane.hidden = !isActive;
+        pane.style.display = '';
+      }
+    }
+    const body = this.getEl(app, 'shaderStudioDialogBody');
+    if (body) {
+      body.scrollTop = 0;
     }
   }
 

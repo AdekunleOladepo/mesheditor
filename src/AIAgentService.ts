@@ -289,7 +289,7 @@ export class AIAgentService {
   public skills: AIAgentSkillDefinition[];
   public chatHistory: AIAgentChatMessage[] = [];
   public toolRegistry: ToolRegistry;
-  private materialRegistry: Map<string, PBRMaterial> = new Map();
+  public materialRegistry: Map<string, PBRMaterial> = new Map();
   private customRegisteredTools: Set<string> = new Set();
   public customFetch: typeof fetch | null = null;
   private currentRequestImages: string[] = [];

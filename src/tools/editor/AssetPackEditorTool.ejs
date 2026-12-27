@@ -13,8 +13,8 @@
     <div id="assetPackProgressFill" class="asset-pack-progress-fill" style="width: 0%;"></div>
   </div>
 
-  <div class="dialog-body asset-pack-body">
-    <!-- Provider & Pipeline Bar -->
+  <!-- Provider & Pipeline Context Bar -->
+  <div class="asset-pack-top-bar">
     <div class="ai-endpoint-summary asset-pack-provider-bar">
       <span class="ai-endpoint-dot" id="assetPackEndpointDot"></span>
       <span id="assetPackEndpointText" class="asset-pack-endpoint-text">Script-First One-Shot Batch</span>
@@ -23,18 +23,52 @@
         <i class="app-icon" data-lucide="settings"></i>
       </button>
     </div>
+  </div>
 
-    <!-- Section Tabs -->
-    <div class="asset-pack-tabs" role="tablist" aria-label="Asset Pack Generator Sections">
-      <button type="button" id="assetPackTabBrief" class="asset-pack-tab active" role="tab" aria-selected="true">1. Brief</button>
-      <button type="button" id="assetPackTabAssets" class="asset-pack-tab" role="tab" aria-selected="false">2. Assets <span id="assetPackTabCountBadge" class="asset-pack-tab-badge">0</span></button>
-      <button type="button" id="assetPackTabExport" class="asset-pack-tab" role="tab" aria-selected="false" title="Row/Shelf-Packing Layout &amp; Export">3. Export</button>
-    </div>
+  <!-- Section Tabs -->
+  <div class="asset-pack-tabs" id="assetPackTabsBar" role="tablist" aria-label="Asset Pack Generator Sections">
+    <button
+      type="button"
+      id="assetPackTabBrief"
+      class="asset-pack-tab active"
+      role="tab"
+      data-asset-pack-tab="brief"
+      aria-selected="true"
+      tabindex="0"
+    >
+      <span class="asset-pack-tab-label">1. Brief</span>
+    </button>
+    <button
+      type="button"
+      id="assetPackTabAssets"
+      class="asset-pack-tab"
+      role="tab"
+      data-asset-pack-tab="assets"
+      aria-selected="false"
+      tabindex="-1"
+    >
+      <span class="asset-pack-tab-label">2. Assets</span>
+      <span id="assetPackTabCountBadge" class="asset-pack-tab-badge">0</span>
+    </button>
+    <button
+      type="button"
+      id="assetPackTabExport"
+      class="asset-pack-tab"
+      role="tab"
+      data-asset-pack-tab="export"
+      aria-selected="false"
+      tabindex="-1"
+      title="Row/Shelf-Packing Layout &amp; Export"
+    >
+      <span class="asset-pack-tab-label">3. Export</span>
+    </button>
+  </div>
 
+  <div class="dialog-body asset-pack-body" id="assetPackDialogBody">
     <!-- =================================================================== -->
     <!-- TAB 1: BRIEF & PLANNING (PHASE 1)                                   -->
     <!-- =================================================================== -->
-    <div id="assetPackPaneBrief" class="asset-pack-pane" style="display: flex;">
+    <div id="assetPackPaneBrief" class="asset-pack-pane" role="tabpanel" aria-labelledby="assetPackTabBrief">
       <div class="tool-control-group asset-pack-field">
         <label class="tool-label" for="assetPackPresetSelect">Quick Pack Preset</label>
         <select id="assetPackPresetSelect" class="tool-select">
@@ -113,7 +147,7 @@
     <!-- =================================================================== -->
     <!-- TAB 2: PLANNED ASSETS, STYLE BIBLE & BATCH QUEUE (PHASE 2)          -->
     <!-- =================================================================== -->
-    <div id="assetPackPaneAssets" class="asset-pack-pane" style="display: none;">
+    <div id="assetPackPaneAssets" class="asset-pack-pane" role="tabpanel" aria-labelledby="assetPackTabAssets" hidden>
       <!-- Collapsible Style Bible Card -->
       <details id="assetPackStyleBibleDetails" class="asset-pack-bible-card">
         <summary class="asset-pack-bible-summary">
@@ -229,7 +263,7 @@
     <!-- =================================================================== -->
     <!-- TAB 3: ROW/SHELF-PACKING LAYOUT, EXPORT BRIDGE & LOG                -->
     <!-- =================================================================== -->
-    <div id="assetPackPaneExport" class="asset-pack-pane" style="display: none;">
+    <div id="assetPackPaneExport" class="asset-pack-pane" role="tabpanel" aria-labelledby="assetPackTabExport" hidden>
       <div class="asset-pack-section-card">
         <div class="asset-pack-section-heading">
           <i class="app-icon" data-lucide="layout-grid"></i>

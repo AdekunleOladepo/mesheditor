@@ -657,7 +657,7 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
           'AI Shader Studio',
           'AI Texture Generator',
           'Decal Painter',
-          'Material & Texture',
+          'Material',
           'Normal & AO Baker',
           'UV Unwrap & Texel Density',
         ],

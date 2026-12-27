@@ -506,6 +506,7 @@ export class MeshEditorApp {
     this.initFileHandling();
     this.initKeyboardShortcuts();
     this.updateOutliner();
+    this.updateMaterialGUI();
 
     // Initialize Platform Adapter hooks
     try {
@@ -1986,6 +1987,7 @@ export class MeshEditorApp {
 
   private updateMaterialGUI(): void {
     this.inspectorGui.updateMaterialGUI();
+    this.getToolByName('material_uv')?.onUpdateUI?.(this);
   }
 
   /* =========================================================================

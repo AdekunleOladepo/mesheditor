@@ -421,6 +421,23 @@ export const MESH_EDITOR_WORKFLOWS: WorkflowEntry[] = [
     "youtube": ""
   },
   {
+    "id": "ai-material-assistant",
+    "category": "UVs, Materials & Texturing",
+    "title": "Create & Edit PBR Materials with AI Material Assistant",
+    "summary": "Generate weathered PBR materials from text prompts (even without a mesh selected), edit active materials non-destructively, and clone materials for independent UVs.",
+    "steps": [
+      "Open Tools -> Materials -> Material and switch to the AI Assist tab (or click Create with AI)",
+      "Choose Create New (works even in an empty scene — saved straight to Library) or Modify Current on a selected mesh",
+      "Describe the surface (e.g., aged brushed brass with verdigris patina) or pick a quick-prompt chip with Procedural Maps enabled",
+      "Click Variation to re-roll the procedural seed offline, or use Library -> Clone & Apply for independent per-mesh UVs"
+    ],
+    "tools": [
+      "Material",
+      "AI Material Assistant"
+    ],
+    "youtube": ""
+  },
+  {
     "id": "ai-texture-generation",
     "category": "UVs, Materials & Texturing",
     "title": "Generate Seamless PBR Textures with AI",

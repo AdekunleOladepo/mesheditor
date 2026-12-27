@@ -58,37 +58,10 @@ describe('Voxel Painter & Texture Atlas Integration Tests', () => {
     document.body.innerHTML = '';
   });
 
-  describe('1. TextureAtlasManager & Procedural Atlas', () => {
-    it('creates procedural 4x4 terrain atlas with 16 distinct tiles and valid UV coordinates', () => {
-      const atlasMgr = new TextureAtlasManager(service.scene);
-      const atlas = atlasMgr.createProceduralTerrainAtlas('Test Terrain Atlas');
-
-      expect(atlas).toBeDefined();
-      expect(atlas.name).toBe('Test Terrain Atlas');
-      expect(atlas.columns).toBe(4);
-      expect(atlas.rows).toBe(4);
-      expect(atlas.frames.length).toBe(16);
-
-      const frameNames = atlas.frames.map((f) => f.name);
-      expect(frameNames).toContain('Stone');
-      expect(frameNames).toContain('Grass Top');
-      expect(frameNames).toContain('Water');
-      expect(frameNames).toContain('Wood Planks');
-      expect(frameNames).toContain('Obsidian');
-
-      for (const frame of atlas.frames) {
-        expect(frame.uMin).toBeGreaterThanOrEqual(0);
-        expect(frame.uMax).toBeLessThanOrEqual(1.0001);
-        expect(frame.vMin).toBeGreaterThanOrEqual(0);
-        expect(frame.vMax).toBeLessThanOrEqual(1.0001);
-        expect(frame.uMax).toBeGreaterThan(frame.uMin);
-        expect(frame.vMax).toBeGreaterThan(frame.vMin);
-        expect(typeof frame.thumbnailDataUrl).toBe('string');
-        expect(frame.thumbnailDataUrl?.startsWith('data:image/')).toBe(true);
-      }
-
-      expect(atlasMgr.getAtlas(atlas.id)).toBe(atlas);
-      expect(atlasMgr.getAtlases().length).toBe(1);
+  describe('1. TextureAtlasManager & Custom Atlas Import', () => {
+    it('starts with no preloaded default atlas so users import their own atlases', () => {
+      expect(service.textureAtlasManager.getAtlases().length).toBe(0);
+      expect(service.voxelPainter.currentAtlas).toBeNull();
     });
 
     it('creates custom grid atlas from image dimensions', async () => {
@@ -177,14 +150,17 @@ describe('Voxel Painter & Texture Atlas Integration Tests', () => {
   });
 
   describe('2. Embedded Textures Overview & Material Assignment', () => {
-    it('scans embedded textures from both texture atlas manager and scene materials', () => {
+    it('scans embedded textures from both texture atlas manager and scene materials', async () => {
+      const mockDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+      await service.textureAtlasManager.createGridAtlasFromImage('Imported Terrain Atlas', mockDataUrl, 4, 4);
+
       const textures = service.getEmbeddedTexturesInfo();
       expect(textures.length).toBeGreaterThanOrEqual(1);
 
-      const defaultAtlasInfo = textures.find((t) => t.isAtlas);
-      expect(defaultAtlasInfo).toBeDefined();
-      expect(defaultAtlasInfo?.columns).toBe(4);
-      expect(defaultAtlasInfo?.rows).toBe(4);
+      const importedAtlasInfo = textures.find((t) => t.isAtlas);
+      expect(importedAtlasInfo).toBeDefined();
+      expect(importedAtlasInfo?.columns).toBe(4);
+      expect(importedAtlasInfo?.rows).toBe(4);
     });
 
     it('adds custom texture and applies it to selected mesh material', () => {
@@ -386,8 +362,9 @@ describe('Voxel Painter & Texture Atlas Integration Tests', () => {
   });
 
   describe('4. CustomVoxelMesher Culling & Mesh Baking with Undo/Redo', () => {
-    it('culls interior solid faces when building multi-block meshes', () => {
-      const atlas = service.textureAtlasManager.getAtlases()[0];
+    it('culls interior solid faces when building multi-block meshes', async () => {
+      const mockDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+      const atlas = await service.textureAtlasManager.createGridAtlasFromImage('Cull Test Atlas', mockDataUrl, 4, 4);
 
       // 1 isolated cube
       const singleBlock: VoxelBlock[] = [{ x: 0, y: 0, z: 0, paletteId: 'stone' }];
@@ -547,7 +524,7 @@ describe('Voxel Painter & Texture Atlas Integration Tests', () => {
       container.remove();
     });
 
-    it('renders palette swatches and embedded textures gallery', () => {
+    it('renders palette swatches and embedded textures gallery', async () => {
       const container = document.createElement('div');
       container.id = 'appRoot';
       document.body.appendChild(container);
@@ -563,14 +540,19 @@ describe('Voxel Painter & Texture Atlas Integration Tests', () => {
       const swatches = paletteGrid?.querySelectorAll('.voxel-palette-swatch');
       expect(swatches?.length).toBeGreaterThan(0);
 
-      // Embedded textures gallery check
+      // Embedded textures gallery starts empty (no default atlas preloaded)
       app.renderEmbeddedTextures();
       const gallery = document.getElementById('embeddedTexturesGallery');
+      expect(gallery?.querySelectorAll('.embedded-texture-card').length).toBe(0);
+
+      // Importing a custom atlas populates the embedded textures gallery
+      const dummyDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGP4DwQACfsD/fteaysAAAAASUVORK5CYII=';
+      await app.service.textureAtlasManager.createGridAtlasFromImage('Imported Atlas', dummyDataUrl, 2, 2);
+      app.renderEmbeddedTextures();
       const cards = gallery?.querySelectorAll('.embedded-texture-card');
-      expect(cards?.length).toBeGreaterThan(0);
+      expect(cards?.length).toBe(1);
 
       // Verify individual texture item addition to voxel palette
-      const dummyDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGP4DwQACfsD/fteaysAAAAASUVORK5CYII=';
       const item = app.service.voxelPainter.addTexturePaletteItem('Custom Brick', dummyDataUrl);
       expect(item.id).toBeDefined();
       expect(item.name).toBe('Custom Brick');
@@ -595,7 +577,8 @@ describe('Voxel Painter & Texture Atlas Integration Tests', () => {
         engine,
       });
 
-      const atlas = app.service.textureAtlasManager.getAtlases()[0];
+      const mockDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+      const atlas = await app.service.textureAtlasManager.createGridAtlasFromImage('Picker Atlas', mockDataUrl, 4, 4);
       expect(atlas).toBeDefined();
 
       app.renderAtlasTilePicker(atlas.id);
@@ -615,17 +598,19 @@ describe('Voxel Painter & Texture Atlas Integration Tests', () => {
       container.remove();
     });
 
-    it('bakes hybrid voxel mesh containing both atlas tiles and individual textures', () => {
+    it('bakes hybrid voxel mesh containing both atlas tiles and individual textures', async () => {
       const painter = service.voxelPainter;
-      const atlas = service.textureAtlasManager.createProceduralTerrainAtlas('Atlas Test');
+      const dummyDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGP4DwQACfsD/fteaysAAAAASUVORK5CYII=';
+      const atlas = await service.textureAtlasManager.createGridAtlasFromImage('Atlas Test', dummyDataUrl, 2, 2);
       painter.useTextureAtlas(atlas.id);
 
       // Add single custom texture item to palette
-      const dummyDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGP4DwQACfsD/fteaysAAAAASUVORK5CYII=';
       const singleItem = painter.addTexturePaletteItem('Wood Texture', dummyDataUrl);
 
       // Paint 1 atlas block and 1 individual texture block
-      painter.setBlock(0, 0, 0, painter.palette.get(`atlas_${atlas.id}_tile_0`)!.id);
+      const firstAtlasPaletteItem = Array.from(painter.palette.values()).find((p) => p.atlasId === atlas.id)!;
+      expect(firstAtlasPaletteItem).toBeDefined();
+      painter.setBlock(0, 0, 0, firstAtlasPaletteItem.id);
       painter.setBlock(1, 0, 0, singleItem.id);
 
       const baked = painter.bakeToMesh('Hybrid_Voxel_Mesh');

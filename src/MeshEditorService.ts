@@ -171,6 +171,7 @@ import {
   MeshEditorServiceEvents,
   PrimitiveConfig,
   SceneBackgroundMode,
+  SceneMaterialInfo,
   ScreenshotCaptureResult,
   ScreenshotMode,
   TextureOptimizationInfo,
@@ -560,7 +561,6 @@ export class MeshEditorService {
     this.initGizmosAndPicking();
     this.aiAgent = new AIAgentService(this);
     this.textureAtlasManager = new TextureAtlasManager(this.scene);
-    this.textureAtlasManager.createProceduralTerrainAtlas('Default Terrain Atlas');
     this.voxelPainter = new VoxelPainterController(this, this.textureAtlasManager);
     this.pathExtrusion = new PathExtrusionController(this);
     this.sculptController = new SculptController(this);
@@ -577,10 +577,6 @@ export class MeshEditorService {
     this.heightmapController = new HeightmapController(this);
     this.gaussianSplatController = new GaussianSplatController(this);
     this.miniCadController = new MiniCadController(this);
-    const defaultAtlas = this.textureAtlasManager.getAtlases()[0];
-    if (defaultAtlas) {
-      this.voxelPainter.useTextureAtlas(defaultAtlas.id);
-    }
   }
 
   /* =========================================================================
@@ -7905,14 +7901,195 @@ export class MeshEditorService {
     return this.selectedMesh.material;
   }
 
-  public createNewMaterialForSelected(name?: string): Material | null {
-    if (!this.selectedMesh) {
-      this.events.onToast?.('Please select a mesh first.', 'warning');
-      return null;
+  public getTargetMeshesForMaterial(): Mesh[] {
+    const meshes: Mesh[] = [];
+    const seen = new Set<AbstractMesh>();
+    const addMesh = (m: AbstractMesh | null | undefined) => {
+      if (!m || m.isDisposed?.() || this.isEditorHelper(m)) return;
+      if (m instanceof Mesh && !seen.has(m)) {
+        seen.add(m);
+        meshes.push(m);
+      }
+    };
+
+    if (this.selectedMesh) {
+      addMesh(this.selectedMesh);
     }
-    const mesh = this.selectedMesh;
-    const prevMat = mesh.material;
-    const matName = name || `Mat_${mesh.name}_${Date.now().toString().slice(-4)}`;
+    if (Array.isArray(this.selectedNodes)) {
+      for (const node of this.selectedNodes) {
+        if (!node || node.isDisposed?.()) continue;
+        if (node instanceof Mesh) {
+          addMesh(node);
+        } else if (typeof (node as any).getChildMeshes === 'function') {
+          for (const child of (node as any).getChildMeshes(false)) {
+            addMesh(child);
+          }
+        }
+      }
+    }
+    return meshes;
+  }
+
+  public isEditorHelperMaterial(mat: Material | null | undefined): boolean {
+    if (!mat) return true;
+    if (
+      mat === this.gridMaterial ||
+      mat === this.viewportSolidMaterial ||
+      mat === this.viewportWireframeOverlayMaterial
+    ) {
+      return true;
+    }
+    if (mat instanceof GridMaterial) return true;
+    if ((mat as any).metadata?.isEditorHelper) return true;
+
+    const name = mat.name || '';
+    const lower = name.toLowerCase();
+    if (
+      name === 'gridMat' ||
+      name === 'default material' ||
+      name === 'minicad_face_highlight_mat' ||
+      name === 'colorShader' ||
+      name.startsWith('editor_') ||
+      name.startsWith('__') ||
+      lower.includes('gizmo') ||
+      lower.includes('highlight_mat') ||
+      lower.includes('skybox') ||
+      lower.includes('backgroundmaterial')
+    ) {
+      return true;
+    }
+
+    // If bound exclusively to internal editor helper meshes, treat as helper material.
+    let helperUses = 0;
+    let userUses = 0;
+    for (const mesh of this.scene.meshes) {
+      if (!mesh || mesh.isDisposed?.()) continue;
+      let usesMat = mesh.material === mat;
+      if (!usesMat && mesh.material instanceof MultiMaterial) {
+        usesMat = mesh.material.subMaterials.includes(mat);
+      }
+      if (!usesMat) continue;
+      if (this.isEditorHelper(mesh)) helperUses++;
+      else userUses++;
+    }
+    if (helperUses > 0 && userUses === 0) return true;
+
+    return false;
+  }
+
+  public getSceneMaterials(): Material[] {
+    const result: Material[] = [];
+    const seen = new Set<Material>();
+    for (const mat of this.scene.materials) {
+      if (!mat || seen.has(mat)) continue;
+      if (this.isEditorHelperMaterial(mat)) continue;
+      seen.add(mat);
+      result.push(mat);
+    }
+    return result;
+  }
+
+  public getMaterialByUniqueId(uniqueId: number): Material | null {
+    return this.getSceneMaterials().find((m) => m.uniqueId === uniqueId) || null;
+  }
+
+  public getMaterialUsageMeshes(mat: Material): AbstractMesh[] {
+    const users: AbstractMesh[] = [];
+    for (const mesh of this.scene.meshes) {
+      if (!mesh || mesh.isDisposed?.() || this.isEditorHelper(mesh)) continue;
+      if (mesh.material === mat) {
+        users.push(mesh);
+      } else if (mesh.material instanceof MultiMaterial && mesh.material.subMaterials.includes(mat)) {
+        users.push(mesh);
+      }
+    }
+    return users;
+  }
+
+  public getSceneMaterialsInfo(): SceneMaterialInfo[] {
+    const selectedMat = this.getSelectedMaterial();
+    const materials = this.getSceneMaterials();
+
+    return materials.map((mat) => {
+      const users = this.getMaterialUsageMeshes(mat);
+      let type: SceneMaterialInfo['type'] = 'Other';
+      let colorHex = '#8b949e';
+      let thumbnailUrl = '';
+      let roughness: number | null = null;
+      let metallic: number | null = null;
+
+      if (mat instanceof PBRMaterial) {
+        type = 'PBR';
+        if (mat.albedoColor) colorHex = mat.albedoColor.toHexString();
+        roughness = mat.roughness !== undefined ? mat.roughness : 0.5;
+        metallic = mat.metallic !== undefined ? mat.metallic : 0.0;
+        if (mat.albedoTexture instanceof Texture) {
+          thumbnailUrl = this.resolveTextureImageUrl(mat.albedoTexture) || mat.albedoTexture.url || '';
+        }
+      } else if (mat instanceof StandardMaterial) {
+        type = 'Standard';
+        if (mat.diffuseColor) colorHex = mat.diffuseColor.toHexString();
+        if (mat.diffuseTexture instanceof Texture) {
+          thumbnailUrl = this.resolveTextureImageUrl(mat.diffuseTexture) || mat.diffuseTexture.url || '';
+        }
+      } else if (mat instanceof MultiMaterial) {
+        type = 'Multi';
+        const firstSub = mat.subMaterials.find((s) => !!s);
+        if (firstSub instanceof PBRMaterial && firstSub.albedoColor) {
+          colorHex = firstSub.albedoColor.toHexString();
+        } else if (firstSub instanceof StandardMaterial && firstSub.diffuseColor) {
+          colorHex = firstSub.diffuseColor.toHexString();
+        }
+      } else if (mat instanceof TerrainMaterial) {
+        type = 'Terrain';
+        colorHex = '#4e7c44';
+        if (mat.diffuseTexture1 instanceof Texture) {
+          thumbnailUrl = this.resolveTextureImageUrl(mat.diffuseTexture1) || mat.diffuseTexture1.url || '';
+        }
+      } else if (mat.getClassName?.() === 'ShaderMaterial') {
+        type = 'Shader';
+        colorHex = '#7c3aed';
+      }
+
+      const isProceduralAI = Boolean(
+        mat instanceof PBRMaterial && (mat.metadata?.aiMaterialSpec?.proceduralTexture || mat.metadata?.aiProceduralRecipe)
+      );
+
+      return {
+        uniqueId: mat.uniqueId,
+        name: mat.name || `Material_${mat.uniqueId}`,
+        type,
+        colorHex,
+        thumbnailUrl,
+        roughness,
+        metallic,
+        meshCount: users.length,
+        meshNames: users.map((u) => u.name || 'Mesh'),
+        isActive: selectedMat === mat,
+        isProceduralAI,
+      };
+    });
+  }
+
+  public generateUniqueMaterialName(baseName: string): string {
+    const cleanBase = (baseName || 'Material').trim() || 'Material';
+    const existing = new Set(this.scene.materials.map((m) => m.name));
+    if (!existing.has(cleanBase)) return cleanBase;
+    let idx = 2;
+    while (existing.has(`${cleanBase}_${idx}`)) {
+      idx++;
+    }
+    return `${cleanBase}_${idx}`;
+  }
+
+  public createLibraryPbrMaterial(name?: string, assignToSelected = false): PBRMaterial {
+    const targetMeshes = assignToSelected ? this.getTargetMeshesForMaterial() : [];
+    const baseName =
+      name ||
+      (targetMeshes.length === 1
+        ? `Mat_${targetMeshes[0].name}`
+        : `Material_${this.getSceneMaterials().length + 1}`);
+    const matName = this.generateUniqueMaterialName(baseName);
     const mat = new PBRMaterial(matName, this.scene);
     mat.albedoColor = new Color3(0.9, 0.9, 0.9);
     mat.roughness = 0.5;
@@ -7920,25 +8097,350 @@ export class MeshEditorService {
     mat.backFaceCulling = false;
     mat.twoSidedLighting = true;
 
-    mesh.material = mat;
+    this.aiAgent?.materialRegistry?.set(mat.name, mat);
+
+    if (assignToSelected && targetMeshes.length > 0) {
+      const assignment = this.buildMaterialAssignmentOps(targetMeshes, mat);
+      assignment.apply(mat);
+      this.recordAction({
+        name: `Create Material "${matName}"`,
+        undo: () => {
+          assignment.restorePrevious();
+          this.scene.removeMaterial(mat);
+          this.aiAgent?.materialRegistry?.delete(mat.name);
+          this.events.onTexturesChanged?.();
+          this.events.onSceneModified?.();
+        },
+        redo: () => {
+          if (!this.scene.materials.includes(mat)) this.scene.addMaterial(mat);
+          this.aiAgent?.materialRegistry?.set(mat.name, mat);
+          assignment.apply(mat);
+          this.events.onTexturesChanged?.();
+          this.events.onSceneModified?.();
+        },
+      });
+      this.events.onToast?.(`Created & assigned material "${matName}".`, 'success');
+    } else {
+      this.recordAction({
+        name: `Create Library Material "${matName}"`,
+        undo: () => {
+          this.scene.removeMaterial(mat);
+          this.aiAgent?.materialRegistry?.delete(mat.name);
+          this.events.onTexturesChanged?.();
+          this.events.onSceneModified?.();
+        },
+        redo: () => {
+          if (!this.scene.materials.includes(mat)) this.scene.addMaterial(mat);
+          this.aiAgent?.materialRegistry?.set(mat.name, mat);
+          this.events.onTexturesChanged?.();
+          this.events.onSceneModified?.();
+        },
+      });
+      this.events.onToast?.(`Created material "${matName}" in Library.`, 'success');
+    }
+
+    this.events.onTexturesChanged?.();
+    this.events.onSceneModified?.();
+    return mat;
+  }
+
+  private buildMaterialAssignmentOps(
+    targetMeshes: Mesh[],
+    newMat: Material
+  ): {
+    apply: (m: Material | null) => void;
+    restorePrevious: () => void;
+  } {
+    const primaryMesh = targetMeshes[0];
+    const subMeshId: number | null =
+      targetMeshes.length === 1 && this.selectedMesh === primaryMesh
+        ? (this.selectedSubMeshId ?? null)
+        : null;
+
+    if (
+      subMeshId !== null &&
+      primaryMesh?.subMeshes?.[subMeshId] &&
+      primaryMesh.material instanceof MultiMaterial
+    ) {
+      const multi = primaryMesh.material;
+      const matIdx = primaryMesh.subMeshes[subMeshId].materialIndex;
+      const prevSubMat = multi.subMaterials[matIdx] || null;
+      const apply = (m: Material | null) => {
+        if (primaryMesh.isDisposed()) return;
+        multi.subMaterials[matIdx] = m;
+      };
+      return {
+        apply,
+        restorePrevious: () => apply(prevSubMat),
+      };
+    }
+
+    const prevMaterials = targetMeshes.map((m) => ({ mesh: m, mat: m.material || null }));
+    const apply = (m: Material | null) => {
+      for (const entry of prevMaterials) {
+        if (!entry.mesh.isDisposed()) {
+          entry.mesh.material = m;
+        }
+      }
+    };
+    const restorePrevious = () => {
+      for (const entry of prevMaterials) {
+        if (!entry.mesh.isDisposed()) {
+          entry.mesh.material = entry.mat;
+        }
+      }
+    };
+    return { apply, restorePrevious };
+  }
+
+  public assignMaterialToSelected(mat: Material): boolean {
+    const targetMeshes = this.getTargetMeshesForMaterial();
+    if (targetMeshes.length === 0) {
+      this.events.onToast?.('Please select a mesh first.', 'warning');
+      return false;
+    }
+
+    const ops = this.buildMaterialAssignmentOps(targetMeshes, mat);
+    ops.apply(mat);
 
     this.recordAction({
-      name: `Create Material "${matName}"`,
+      name: `Assign Material "${mat.name}"`,
       undo: () => {
-        if (mesh.isDisposed()) return;
-        mesh.material = prevMat;
+        ops.restorePrevious();
         this.events.onTexturesChanged?.();
+        this.events.onSceneModified?.();
       },
       redo: () => {
-        if (mesh.isDisposed()) return;
-        mesh.material = mat;
+        ops.apply(mat);
         this.events.onTexturesChanged?.();
+        this.events.onSceneModified?.();
       },
     });
 
+    this.events.onTexturesChanged?.();
     this.events.onSceneModified?.();
-    this.events.onToast?.(`Created new PBR Material "${matName}"!`, 'success');
-    return mat;
+    this.events.onToast?.(
+      targetMeshes.length > 1
+        ? `Assigned "${mat.name}" to ${targetMeshes.length} meshes.`
+        : `Assigned "${mat.name}" to "${targetMeshes[0].name}".`,
+      'success'
+    );
+    return true;
+  }
+
+  private ensureIndependentTextureClones(sourceMat: Material, clonedMat: Material): void {
+    const textureKeys = [
+      'albedoTexture',
+      'diffuseTexture',
+      'bumpTexture',
+      'metallicTexture',
+      'ambientTexture',
+      'opacityTexture',
+      'emissiveTexture',
+      'specularTexture',
+      'microSurfaceTexture',
+      'reflectivityTexture',
+    ];
+    for (const key of textureKeys) {
+      const srcTex = (sourceMat as any)[key];
+      const dstTex = (clonedMat as any)[key];
+      if (srcTex instanceof Texture && (!dstTex || dstTex === srcTex)) {
+        const texClone = srcTex.clone();
+        if (texClone) {
+          texClone.uOffset = srcTex.uOffset;
+          texClone.vOffset = srcTex.vOffset;
+          texClone.uScale = srcTex.uScale;
+          texClone.vScale = srcTex.vScale;
+          texClone.wAng = srcTex.wAng;
+          texClone.wrapU = srcTex.wrapU;
+          texClone.wrapV = srcTex.wrapV;
+          (clonedMat as any)[key] = texClone;
+        }
+      }
+    }
+
+    if (sourceMat instanceof PBRMaterial && clonedMat instanceof PBRMaterial) {
+      const subBlocks: Array<[any, any, string[]]> = [
+        [sourceMat.clearCoat, clonedMat.clearCoat, ['texture', 'bumpTexture']],
+        [sourceMat.sheen, clonedMat.sheen, ['texture']],
+        [sourceMat.anisotropy, clonedMat.anisotropy, ['texture']],
+        [sourceMat.subSurface, clonedMat.subSurface, ['thicknessTexture']],
+      ];
+      for (const [srcBlock, dstBlock, keys] of subBlocks) {
+        if (!srcBlock || !dstBlock) continue;
+        for (const k of keys) {
+          const srcTex = srcBlock[k];
+          const dstTex = dstBlock[k];
+          if (srcTex instanceof Texture && (!dstTex || dstTex === srcTex)) {
+            const texClone = srcTex.clone();
+            if (texClone) {
+              texClone.uOffset = srcTex.uOffset;
+              texClone.vOffset = srcTex.vOffset;
+              texClone.uScale = srcTex.uScale;
+              texClone.vScale = srcTex.vScale;
+              texClone.wAng = srcTex.wAng;
+              texClone.wrapU = srcTex.wrapU;
+              texClone.wrapV = srcTex.wrapV;
+              dstBlock[k] = texClone;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  public cloneMaterial(
+    sourceMat: Material,
+    options?: { name?: string; assignToSelected?: boolean }
+  ): Material | null {
+    if (!sourceMat) return null;
+    const baseName = options?.name || `${sourceMat.name || 'Material'}_Copy`;
+    const uniqueName = this.generateUniqueMaterialName(baseName);
+    const cloned = sourceMat.clone(uniqueName);
+    if (!cloned) {
+      this.events.onToast?.(`Failed to clone material "${sourceMat.name}".`, 'error');
+      return null;
+    }
+
+    this.ensureIndependentTextureClones(sourceMat, cloned);
+
+    if ((sourceMat as any).metadata) {
+      try {
+        (cloned as any).metadata = JSON.parse(JSON.stringify((sourceMat as any).metadata));
+      } catch {
+        (cloned as any).metadata = { ...(sourceMat as any).metadata };
+      }
+    }
+
+    if (cloned instanceof PBRMaterial) {
+      this.aiAgent?.materialRegistry?.set(cloned.name, cloned);
+    }
+
+    const assignToSelected = Boolean(options?.assignToSelected);
+    const targetMeshes = assignToSelected ? this.getTargetMeshesForMaterial() : [];
+
+    if (assignToSelected && targetMeshes.length > 0) {
+      const ops = this.buildMaterialAssignmentOps(targetMeshes, cloned);
+      ops.apply(cloned);
+      this.recordAction({
+        name: `Clone & Assign Material "${cloned.name}"`,
+        undo: () => {
+          ops.restorePrevious();
+          this.scene.removeMaterial(cloned);
+          if (cloned instanceof PBRMaterial) {
+            this.aiAgent?.materialRegistry?.delete(cloned.name);
+          }
+          this.events.onTexturesChanged?.();
+          this.events.onSceneModified?.();
+        },
+        redo: () => {
+          if (!this.scene.materials.includes(cloned)) this.scene.addMaterial(cloned);
+          if (cloned instanceof PBRMaterial) {
+            this.aiAgent?.materialRegistry?.set(cloned.name, cloned);
+          }
+          ops.apply(cloned);
+          this.events.onTexturesChanged?.();
+          this.events.onSceneModified?.();
+        },
+      });
+      this.events.onToast?.(`Cloned "${sourceMat.name}" as "${cloned.name}" with independent UVs.`, 'success');
+    } else {
+      this.recordAction({
+        name: `Clone Material "${cloned.name}"`,
+        undo: () => {
+          this.scene.removeMaterial(cloned);
+          if (cloned instanceof PBRMaterial) {
+            this.aiAgent?.materialRegistry?.delete(cloned.name);
+          }
+          this.events.onTexturesChanged?.();
+          this.events.onSceneModified?.();
+        },
+        redo: () => {
+          if (!this.scene.materials.includes(cloned)) this.scene.addMaterial(cloned);
+          if (cloned instanceof PBRMaterial) {
+            this.aiAgent?.materialRegistry?.set(cloned.name, cloned);
+          }
+          this.events.onTexturesChanged?.();
+          this.events.onSceneModified?.();
+        },
+      });
+      this.events.onToast?.(`Cloned material "${sourceMat.name}" → "${cloned.name}".`, 'success');
+    }
+
+    this.events.onTexturesChanged?.();
+    this.events.onSceneModified?.();
+    return cloned;
+  }
+
+  public deleteSceneMaterial(mat: Material): boolean {
+    if (!mat || this.isEditorHelperMaterial(mat)) return false;
+
+    const directUsers: AbstractMesh[] = [];
+    const multiUsers: Array<{ multi: MultiMaterial; index: number }> = [];
+
+    for (const mesh of this.scene.meshes) {
+      if (!mesh || mesh.isDisposed?.() || this.isEditorHelper(mesh)) continue;
+      if (mesh.material === mat) {
+        directUsers.push(mesh);
+      } else if (mesh.material instanceof MultiMaterial) {
+        mesh.material.subMaterials.forEach((sub, idx) => {
+          if (sub === mat) {
+            multiUsers.push({ multi: mesh.material as MultiMaterial, index: idx });
+          }
+        });
+      }
+    }
+
+    const doDelete = () => {
+      for (const m of directUsers) {
+        if (!m.isDisposed?.()) m.material = null;
+      }
+      for (const entry of multiUsers) {
+        entry.multi.subMaterials[entry.index] = null;
+      }
+      this.scene.removeMaterial(mat);
+      if (mat instanceof PBRMaterial) {
+        this.aiAgent?.materialRegistry?.delete(mat.name);
+      }
+      this.events.onTexturesChanged?.();
+      this.events.onSceneModified?.();
+    };
+
+    const doRestore = () => {
+      if (!this.scene.materials.includes(mat)) {
+        this.scene.addMaterial(mat);
+      }
+      if (mat instanceof PBRMaterial) {
+        this.aiAgent?.materialRegistry?.set(mat.name, mat);
+      }
+      for (const m of directUsers) {
+        if (!m.isDisposed?.()) m.material = mat;
+      }
+      for (const entry of multiUsers) {
+        entry.multi.subMaterials[entry.index] = mat;
+      }
+      this.events.onTexturesChanged?.();
+      this.events.onSceneModified?.();
+    };
+
+    doDelete();
+
+    this.recordAction({
+      name: `Delete Material "${mat.name}"`,
+      undo: doRestore,
+      redo: doDelete,
+    });
+
+    this.events.onToast?.(`Deleted material "${mat.name}".`, 'info');
+    return true;
+  }
+
+  public createNewMaterialForSelected(name?: string): Material | null {
+    if (!this.selectedMesh) {
+      this.events.onToast?.('Please select a mesh first.', 'warning');
+      return null;
+    }
+    return this.createLibraryPbrMaterial(name, true);
   }
 
   public getActiveMaterialTexture(): Texture | null {
@@ -7990,7 +8492,7 @@ export class MeshEditorService {
     if (mat instanceof PBRMaterial) {
       return {
         hasMaterial: true,
-        materialName: mat.name || 'PBR Material',
+        materialName: mat.name || 'Material',
         materialType: 'PBR',
         albedo: this.buildActiveTextureSlot(mat.albedoTexture, 'albedo', 'Albedo'),
         bump: this.buildActiveTextureSlot(mat.bumpTexture, 'normal', 'Normal / Bump'),

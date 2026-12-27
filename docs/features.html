@@ -177,6 +177,17 @@
             </p>
           </div>
 
+          <!-- Feature 6d: AI Material Assistant & Material Library -->
+          <div class="feature-box">
+            <div class="feature-box-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"></circle><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"></circle><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"></circle><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"></circle><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"></path></svg>
+            </div>
+            <h4 class="feature-box-title">AI Material Assistant &amp; 4-Tab Material Library</h4>
+            <p class="feature-box-desc">
+              Prompt brand-new PBR materials (even in an empty scene &mdash; saved straight to the <strong>Library</strong> tab) or edit active materials non-destructively via <strong>AI Assist</strong>, complete with 27 procedural patterns, 7 weathering overlays (rust, moss, patina, wear), 1-click offline seed <strong>Variation</strong>, and <strong>Clone &amp; Apply</strong> for independent per-mesh UVs.
+            </p>
+          </div>
+
           <!-- Feature 7 -->
           <div class="feature-box">
             <div class="feature-box-icon">
@@ -958,6 +969,63 @@
                 <span class="card-tag">Single-Asset Re-Roll</span>
                 <span class="card-tag">Pause / Resume / Cancel</span>
                 <span class="card-tag">GLB Pack &amp; ZIP Bundle</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="ai-material-assistant" style="margin-top: 56px; padding-top: 48px; border-top: 1px solid var(--border-color);">
+          <div class="section-header" style="margin-bottom: 36px;">
+            <span class="section-tag">AI Material Assistant &amp; 4-Tab Material Panel</span>
+            <h3 class="section-title" style="font-size: 32px;">Prompt Weathered PBR Materials &amp; Manage Scene Material Libraries.</h3>
+            <p class="section-desc">
+              The redesigned <strong>Material</strong> panel organizes lookdev into four focused tabs&mdash;<strong>Active</strong>, <strong>Library</strong>, <strong>Textures</strong>, and <strong>AI Assist</strong>&mdash;so you can generate reusable PBR material palettes even before adding a mesh, refine existing materials with natural language, and clone shared materials for independent UV tiling.
+            </p>
+          </div>
+
+          <div class="ai-feature-card-grid">
+            <div class="feature-card">
+              <div class="card-icon">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"></path></svg>
+              </div>
+              <h4 class="card-title">Create New (Mesh Optional) &amp; Non-Destructive AI Edits</h4>
+              <p class="card-desc">
+                Generate materials directly into the <strong>Material Library</strong> on an empty scene or assign them straight to selected mesh(es). In <strong>Modify Current</strong> mode, ask for targeted adjustments like <em>&ldquo;make it wetter and darker&rdquo;</em> or <em>&ldquo;add verdigris patina&rdquo;</em> without losing existing textures or unrelated PBR settings.
+              </p>
+              <div class="card-tags">
+                <span class="card-tag">Library Mode</span>
+                <span class="card-tag">Modify Current</span>
+                <span class="card-tag">Full Undo / Redo</span>
+              </div>
+            </div>
+
+            <div class="feature-card">
+              <div class="card-icon">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
+              </div>
+              <h4 class="card-title">Offline Procedural Maps, Weathering &amp; Seed Variation</h4>
+              <p class="card-desc">
+                Synthesize seamless Albedo, Normal, ORM Roughness, and AO maps across <strong>27 procedural patterns</strong> with <strong>7 weathering overlays</strong> (<code>rust</code>, <code>moss</code>, <code>dirt</code>, <code>scratches</code>, <code>patina</code>, <code>dust</code>, <code>wear</code>), Clearcoat, Sheen, Anisotropy, Subsurface, and Transmission. Click <strong>Variation</strong> to re-roll the procedural seed instantly offline.
+              </p>
+              <div class="card-tags">
+                <span class="card-tag">27 Patterns</span>
+                <span class="card-tag">7 Weathering Overlays</span>
+                <span class="card-tag">1-Click Variation</span>
+              </div>
+            </div>
+
+            <div class="feature-card">
+              <div class="card-icon">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+              </div>
+              <h4 class="card-title">Scene Material Library &amp; Independent-UV Cloning</h4>
+              <p class="card-desc">
+                Inspect all scene materials (active, shared, or unused) with live swatches, roughness/metallic stats, and search filtering. Use <strong>Clone</strong> or <strong>Clone &amp; Apply</strong> to give any mesh its own independent texture UV scale, offset, and rotation while sharing GPU image buffers.
+              </p>
+              <div class="card-tags">
+                <span class="card-tag">Shared Badge</span>
+                <span class="card-tag">Clone &amp; Apply</span>
+                <span class="card-tag">Per-Mesh UVs</span>
               </div>
             </div>
           </div>

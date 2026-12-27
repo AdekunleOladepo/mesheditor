@@ -110,4 +110,42 @@ describe('New Scene (File Menu) Integration Tests', () => {
     expect(btnUndo?.disabled).toBe(true);
     expect(btnRedo?.disabled).toBe(true);
   });
+
+  it('allows opening Create with AI and AI Assist in the Material tool on an empty scene', () => {
+    expect(app.service.importedMeshes.length).toBe(0);
+    expect(app.service.selectedMesh).toBeNull();
+
+    // Activate Material tool from the Dock bar in an empty scene
+    app.activateDockTool('dialog-material');
+
+    const dialog = container.querySelector('#dialog-material') as HTMLElement;
+    const btnEmptyOpenAI = container.querySelector('#btnEmptyOpenAI') as HTMLButtonElement;
+    const tabActive = container.querySelector('#matTabActive') as HTMLButtonElement;
+    const tabAI = container.querySelector('#matTabAI') as HTMLButtonElement;
+    const paneActive = container.querySelector('#matPaneActive') as HTMLElement;
+    const paneAI = container.querySelector('#matPaneAI') as HTMLElement;
+    const btnCreateMode = container.querySelector('#btnAiMaterialModeCreate') as HTMLButtonElement;
+    const btnGenerate = container.querySelector('#btnAiMaterialGenerate') as HTMLButtonElement;
+
+    expect(dialog.classList.contains('minimized')).toBe(false);
+    expect(paneActive.hidden).toBe(false);
+    expect(paneAI.hidden).toBe(true);
+
+    // Clicking "Create with AI" opens AI Assist in Create mode
+    btnEmptyOpenAI.click();
+    expect(tabAI.getAttribute('aria-selected')).toBe('true');
+    expect(paneAI.hidden).toBe(false);
+    expect(paneActive.hidden).toBe(true);
+    expect(btnCreateMode.getAttribute('aria-pressed')).toBe('true');
+    expect(btnGenerate.disabled).toBe(false);
+
+    // Switching back to Active and clicking the "AI Assist" tab also opens AI Assist
+    tabActive.click();
+    expect(paneActive.hidden).toBe(false);
+    expect(paneAI.hidden).toBe(true);
+
+    tabAI.click();
+    expect(tabAI.getAttribute('aria-selected')).toBe('true');
+    expect(paneAI.hidden).toBe(false);
+  });
 });
