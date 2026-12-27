@@ -690,11 +690,11 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
       const catTriggers = Array.from(menuTools.querySelectorAll('.dropdown-submenu-trigger')) as HTMLButtonElement[];
       expect(catTriggers.map((t) => t.getAttribute('data-tool-category'))).toEqual([
         'Generic',
-        'Materials',
         'Creation',
-        'Generators',
-        'Characters',
+        'Materials',
         'Animation',
+        'Characters',
+        'Generators',
       ]);
 
       // Verify every tool belongs to its exact category and submenu

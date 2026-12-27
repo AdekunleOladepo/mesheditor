@@ -396,7 +396,7 @@ describe('Dock Layout Mode & Tippy.js Global Tooltips Integration Tests', () => 
     const catTabs = Array.from(dockBar.querySelectorAll<HTMLButtonElement>('.dock-category-tab'));
     expect(catTabs.length).toBeGreaterThanOrEqual(5);
     expect(catTabs[0].dataset.category).toBe('Creation');
-    expect(catTabs[1].dataset.category).toBe('Generators');
+    expect(catTabs[1].dataset.category).toBe('Generic');
     expect(catTabs.every((t) => Boolean(t.getAttribute('aria-label')) && Boolean(t.querySelector('.app-icon, svg')))).toBe(true);
 
     // Switch category tab to Materials
