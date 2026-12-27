@@ -141,6 +141,30 @@ export const AI_ENDPOINT_PRESETS: EndpointPreset[] = [
     featured: true,
   },
   {
+    id: 'codex',
+    label: 'Codex (Local Account)',
+    shortLabel: 'Codex',
+    category: 'native',
+    protocol: 'openai',
+    baseUrl: '/api/codex/v1',
+    defaultModel: 'auto',
+    suggestedModels: [
+      'auto',
+      'gpt-5.3-codex',
+      'gpt-5.2-codex',
+      'gpt-5.1-codex',
+      'gpt-5.1-codex-mini',
+      'gpt-5-codex',
+      'gpt-5',
+      'o3',
+      'o4-mini',
+    ],
+    requiresKey: false,
+    description:
+      'Connects via local OpenAI Codex CLI bridge with native Vision (no API key required with `codex login`, or paste an OpenAI API key). Start with: npm run ai:bridge',
+    featured: true,
+  },
+  {
     id: 'anthropic',
     label: 'Anthropic Claude (Native Messages API)',
     shortLabel: 'Claude',
@@ -474,8 +498,8 @@ export const AI_ENDPOINT_PRESETS: EndpointPreset[] = [
     category: 'local',
     protocol: 'openai',
     baseUrl: '/api/cli/v1',
-    defaultModel: 'codex',
-    suggestedModels: ['codex', 'codex-mini'],
+    defaultModel: 'gpt-5.3-codex',
+    suggestedModels: ['gpt-5.3-codex', 'gpt-5.2-codex', 'gpt-5.1-codex-mini', 'codex'],
     requiresKey: false,
     description: 'Routes requests to your local `codex` CLI account via Local AI Bridge (`npm run dev` or `npm run ai:bridge`).',
   },
@@ -511,14 +535,16 @@ export function findMatchingPreset(cfg: Partial<AIAgentEndpointConfig>): Endpoin
   const protocol = resolveProtocol(cfg);
   const rawUrl = (cfg.baseUrl || '').trim().replace(/\/+$/, '').toLowerCase();
   const url =
-    rawUrl === 'http://localhost:8787/api/copilot/v1' || rawUrl === 'http://127.0.0.1:8787/api/copilot/v1'
-      ? '/api/copilot/v1'
-      : rawUrl === 'http://localhost:8787/api/cli/v1' ||
-          rawUrl === 'http://127.0.0.1:8787/api/cli/v1' ||
-          rawUrl === 'http://localhost:8788/v1' ||
-          rawUrl === 'http://127.0.0.1:8788/v1'
-        ? '/api/cli/v1'
-        : rawUrl;
+    rawUrl === 'http://localhost:8787/api/codex/v1' || rawUrl === 'http://127.0.0.1:8787/api/codex/v1'
+      ? '/api/codex/v1'
+      : rawUrl === 'http://localhost:8787/api/copilot/v1' || rawUrl === 'http://127.0.0.1:8787/api/copilot/v1'
+        ? '/api/copilot/v1'
+        : rawUrl === 'http://localhost:8787/api/cli/v1' ||
+            rawUrl === 'http://127.0.0.1:8787/api/cli/v1' ||
+            rawUrl === 'http://localhost:8788/v1' ||
+            rawUrl === 'http://127.0.0.1:8788/v1'
+          ? '/api/cli/v1'
+          : rawUrl;
   const model = (cfg.model || '').trim().toLowerCase();
   if (!url) return undefined;
 

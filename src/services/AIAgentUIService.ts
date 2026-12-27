@@ -135,17 +135,28 @@ export class AIAgentUIService {
     const endpointDot = this.app.getElement<HTMLElement>('aiEndpointStatusDot');
     const cfg = this.app.service.aiAgent.getConfig();
     const protocol = resolveProtocol(cfg);
-    const isAgy =
-      cfg.baseUrl.includes('/api/antigravity') ||
-      cfg.baseUrl.includes('localhost:8787') ||
-      cfg.baseUrl.includes('127.0.0.1:8787');
+    const isCodex = cfg.baseUrl.includes('/api/codex');
     const isCopilotCli = cfg.baseUrl.includes('/api/copilot');
+    const isAgy =
+      !isCodex &&
+      !isCopilotCli &&
+      (cfg.baseUrl.includes('/api/antigravity') ||
+        cfg.baseUrl.includes('localhost:8787') ||
+        cfg.baseUrl.includes('127.0.0.1:8787'));
     const isCliBridge =
       cfg.baseUrl.includes('/api/cli') ||
       cfg.baseUrl.includes('localhost:8788') ||
       cfg.baseUrl.includes('127.0.0.1:8788');
-    let host = isCopilotCli ? 'Copilot CLI' : isAgy ? 'Antigravity' : isCliBridge ? 'CLI Bridge' : cfg.baseUrl;
-    if (!isAgy && !isCopilotCli && !isCliBridge) {
+    let host = isCodex
+      ? 'Codex'
+      : isCopilotCli
+        ? 'Copilot CLI'
+        : isAgy
+          ? 'Antigravity'
+          : isCliBridge
+            ? 'CLI Bridge'
+            : cfg.baseUrl;
+    if (!isCodex && !isAgy && !isCopilotCli && !isCliBridge) {
       try {
         const u = new URL(cfg.baseUrl);
         host = u.host;
@@ -153,17 +164,19 @@ export class AIAgentUIService {
         // Keep raw string if not a valid URL
       }
     }
-    const isLocal = isAgy || isCopilotCli || isCliBridge || host.includes('localhost') || host.includes('127.0.0.1');
+    const isLocal = isCodex || isAgy || isCopilotCli || isCliBridge || host.includes('localhost') || host.includes('127.0.0.1');
     const hasKey = !!cfg.apiKey || isLocal;
-    const accessLabel = isCopilotCli
-      ? 'Copilot CLI'
-      : isAgy
-        ? 'Antigravity'
-        : isCliBridge
-          ? 'CLI Bridge'
-          : protocol !== 'openai'
-            ? AI_PROTOCOL_INFO[protocol]?.shortBadge || host
-            : host;
+    const accessLabel = isCodex
+      ? 'Codex'
+      : isCopilotCli
+        ? 'Copilot CLI'
+        : isAgy
+          ? 'Antigravity'
+          : isCliBridge
+            ? 'CLI Bridge'
+            : protocol !== 'openai'
+              ? AI_PROTOCOL_INFO[protocol]?.shortBadge || host
+              : host;
     if (endpointBadge) {
       const summaryText = `${accessLabel} - ${cfg.model}`;
       endpointBadge.textContent = summaryText;

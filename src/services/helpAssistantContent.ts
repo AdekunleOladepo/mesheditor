@@ -890,7 +890,7 @@ export const HELP_ASSISTANT_TOPICS: HelpTopicDefinition[] = [
             badge: '1-Click Fill',
             icon: 'zap',
             descriptionHtml:
-              'Click one of the preset buttons at the top—like <strong>Antigravity</strong>, <strong>Claude</strong>, <strong>Gemini Native</strong>, <strong>OpenAI</strong>, or <strong>Ollama Native</strong>. This fills in the server address and recommended model for you.',
+              'Click one of the preset buttons at the top—like <strong>Antigravity</strong>, <strong>Codex</strong>, <strong>Claude</strong>, <strong>Gemini Native</strong>, <strong>OpenAI</strong>, or <strong>Ollama Native</strong>. This fills in the server address and recommended model for you.',
           },
           {
             title: 'Step 3 — Paste API Key (Cloud Only)',
@@ -927,7 +927,7 @@ export const HELP_ASSISTANT_TOPICS: HelpTopicDefinition[] = [
             icon: 'terminal',
             descriptionHtml:
               'Run AI privately offline with <strong>Ollama</strong> or <strong>LM Studio</strong>. When using Ollama, select the <strong>Ollama Native</strong> preset—it automatically sets a <code>32,768</code> token context window so the model does not forget the 3D tools.',
-            tip: 'Using Antigravity locally? Run <code>npm run ai:bridge</code> (already automatic with <code>npm run dev</code>) and pick the <strong>Antigravity</strong> preset—no API key needed.',
+            tip: 'Using Antigravity or OpenAI Codex locally? Run <code>npm run ai:bridge</code> (already automatic with <code>npm run dev</code>) and pick the <strong>Antigravity</strong> or <strong>Codex</strong> preset—no API key needed with local CLI login.',
           },
           {
             title: 'Optional: AI Image & Neural 3D Backends',

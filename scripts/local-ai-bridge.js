@@ -2,8 +2,9 @@
 /**
  * Local AI Bridge for Mesh Editor
  *
- * Unified local OpenAI-compatible bridge (`/api/copilot/v1`, `/api/antigravity/v1`, `/api/cli/v1`)
+ * Unified local OpenAI-compatible bridge (`/api/codex/v1`, `/api/copilot/v1`, `/api/antigravity/v1`, `/api/cli/v1`)
  * connecting the Mesh Editor AI Agent to locally installed AI CLIs & accounts without browser CORS issues:
+ *   - OpenAI Codex CLI (`codex exec` with native `--image` Vision, `--sandbox read-only`, & ChatGPT/API-key auth)
  *   - GitHub Copilot CLI (`copilot` v1+ with native `--attachment` Vision & PAT/login support)
  *   - Antigravity CLI (`agy`)
  *   - Claude Code CLI (`claude`), OpenAI Codex CLI (`codex`), Google Gemini CLI (`gemini`)
@@ -31,6 +32,9 @@ function ensureExtendedCliPath(baseEnv = process.env) {
   const extraDirs = [
     path.join(home, '.gemini', 'bin'),
     path.join(home, '.gemini', 'antigravity', 'bin'),
+    path.join(home, '.codex', 'bin'),
+    path.join(home, '.npm-global', 'bin'),
+    path.join(home, '.local', 'bin'),
     '/opt/homebrew/bin',
     '/usr/local/bin',
   ];
@@ -235,13 +239,22 @@ function execProcess(bin, args, options = {}) {
   return new Promise((resolve, reject) => {
     const timeoutMs = options.timeoutMs || 600000; // 10 minutes timeout
     const jsonGraceMs = options.jsonGraceMs ?? 2500; // Allow agy to finish SQLite/store shutdown cleanly
+    const cliLabel = options.label || 'Antigravity CLI';
+    const hasStdin = typeof options.stdinText === 'string';
     const isWin = process.platform === 'win32';
     const child = spawn(bin, args, {
       cwd: options.cwd || os.tmpdir(),
       env: ensureExtendedCliPath({ ...process.env, ...options.env }),
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: [hasStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
       detached: !isWin,
     });
+
+    if (hasStdin && child.stdin) {
+      child.stdin.on('error', () => {
+        // ignore EPIPE if child exits early
+      });
+      child.stdin.end(options.stdinText);
+    }
 
     let stdout = '';
     let stderr = '';
@@ -305,7 +318,7 @@ function execProcess(bin, args, options = {}) {
 
     if (timeoutMs > 0) {
       timer = setTimeout(() => {
-        fail(new Error(`Antigravity CLI process timed out after ${Math.round(timeoutMs / 1000)} seconds.`));
+        fail(new Error(`${cliLabel} process timed out after ${Math.round(timeoutMs / 1000)} seconds.`));
       }, timeoutMs);
     }
 
@@ -745,10 +758,12 @@ function parseStructuredAgentResponse(rawText, options = {}) {
 }
 
 /**
- * Builds the prompt for `agy -p` / `copilot -p` from OpenAI `messages` and `tools`.
+ * Builds the prompt for `agy -p` / `copilot -p` / `codex exec` from OpenAI `messages` and `tools`.
  */
 function buildAgyPromptFromOpenAI(messages, tools, opts = {}) {
   const nativeImageAttachments = !!opts.nativeImageAttachments;
+  const bridgeTitle = opts.bridgeName ? `${String(opts.bridgeName).toUpperCase()} BRIDGE` : 'ANTIGRAVITY BRIDGE';
+  const cliName = opts.cliName || 'Antigravity CLI';
   const tempImageFiles = [];
   const sections = [];
 
@@ -763,10 +778,10 @@ function buildAgyPromptFromOpenAI(messages, tools, opts = {}) {
         }))
     : [];
 
-  sections.push(`=== CRITICAL ANTIGRAVITY BRIDGE PROTOCOL (READ FIRST) ===
+  sections.push(`=== CRITICAL ${bridgeTitle} PROTOCOL (READ FIRST) ===
 You are running inside a local AI CLI behind the Mesh Editor Local AI Bridge (scripts/local-ai-bridge.js).
 - The 3D scene modeling tools listed under AVAILABLE 3D MODELER TOOLS (all "modeler_*" tools, including "modeler_execute_babylon_code") are VIRTUAL BROWSER-SIDE TOOLS hosted in the live Mesh Editor web app.
-- Because you are bridged via stdio/JSON, "modeler_*" tools will NEVER appear as native Antigravity CLI tool declarations in your tool schema. That is completely expected!
+- Because you are bridged via stdio/JSON, "modeler_*" tools will NEVER appear as native ${cliName} tool declarations in your tool schema. That is completely expected!
 - How to call them: Output a single JSON object on stdout containing "tool_calls": [{ "name": "modeler_...", "arguments": { ... } }]. The bridge automatically forwards every entry in "tool_calls" to the live Mesh Editor browser scene, executes it, and feeds the results back to you in the next turn.
 - NEVER claim that "modeler_*" tools are unavailable.
 - NEVER write ".js" script files to disk or /tmp using write_file/run_command, and NEVER ask the user to manually paste or run code.
@@ -1374,6 +1389,442 @@ async function runCopilotChatCompletion(body, authHeader = '', options = {}) {
   }
 }
 
+const DEFAULT_CODEX_MODELS = [
+  'auto',
+  'gpt-5.3-codex',
+  'gpt-5.2-codex',
+  'gpt-5.1-codex',
+  'gpt-5.1-codex-mini',
+  'gpt-5-codex',
+  'gpt-5',
+  'o3',
+  'o4-mini',
+];
+
+let cachedCodexCommand = null;
+
+function findCachedNpxCodex() {
+  try {
+    const npxRoot = path.join(os.homedir(), '.npm', '_npx');
+    if (!fs.existsSync(npxRoot)) return null;
+    const entries = fs.readdirSync(npxRoot, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const pkgPath = path.join(npxRoot, entry.name, 'node_modules', '@openai', 'codex', 'package.json');
+      const binName = process.platform === 'win32' ? 'codex.cmd' : 'codex';
+      const binPath = path.join(npxRoot, entry.name, 'node_modules', '.bin', binName);
+      if (fs.existsSync(pkgPath) && fs.existsSync(binPath)) {
+        return binPath;
+      }
+    }
+  } catch {
+    // ignore cache scan errors
+  }
+  return null;
+}
+
+/**
+ * Resolves `{ bin, prefixArgs }` for the local OpenAI Codex CLI (`@openai/codex`),
+ * checking `CODEX_BIN`, standard install locations, PATH, cached npx installs, and finally `npx --yes @openai/codex@latest`.
+ */
+function resolveCodexCommand() {
+  if (cachedCodexCommand) return cachedCodexCommand;
+
+  const home = os.homedir();
+  const candidates = [
+    process.env.CODEX_BIN,
+    '/opt/homebrew/bin/codex',
+    '/usr/local/bin/codex',
+    path.join(home, '.codex', 'bin', 'codex'),
+    path.join(home, '.npm-global', 'bin', 'codex'),
+    path.join(home, '.local', 'bin', 'codex'),
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        cachedCodexCommand = { bin: candidate, prefixArgs: [] };
+        return cachedCodexCommand;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  try {
+    const locator = process.platform === 'win32' ? 'where' : 'which';
+    const check = spawnSync(locator, ['codex'], {
+      encoding: 'utf8',
+      timeout: 3000,
+      env: ensureExtendedCliPath(),
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (check.status === 0 && check.stdout) {
+      const firstLine = check.stdout.split(/\r?\n/).map((l) => l.trim()).find(Boolean);
+      if (firstLine) {
+        cachedCodexCommand = { bin: firstLine, prefixArgs: [] };
+        return cachedCodexCommand;
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  const cachedNpxBin = findCachedNpxCodex();
+  if (cachedNpxBin) {
+    cachedCodexCommand = { bin: cachedNpxBin, prefixArgs: [] };
+    return cachedCodexCommand;
+  }
+
+  cachedCodexCommand = { bin: 'npx', prefixArgs: ['--yes', '@openai/codex@latest'] };
+  return cachedCodexCommand;
+}
+
+/**
+ * Normalizes a requested model ID for the Codex Bridge.
+ * `'auto'`, `'default'`, `'codex'`, or empty string lets Codex CLI use its configured/platform default model.
+ */
+function normalizeCodexModel(requestedModel) {
+  const raw = String(requestedModel || '').trim();
+  const lower = raw.toLowerCase();
+  if (!lower || lower === 'auto' || lower === 'default' || lower === 'codex') {
+    return 'auto';
+  }
+  if (lower === 'codex-mini') {
+    return 'gpt-5.1-codex-mini';
+  }
+  if (lower.startsWith('gemini-') || lower.startsWith('claude-')) {
+    return 'auto';
+  }
+  return raw;
+}
+
+/**
+ * Returns the list of Codex models, prepending any configured `model` from `~/.codex/config.toml`.
+ */
+function listCodexModels() {
+  const models = [...DEFAULT_CODEX_MODELS];
+  try {
+    const configPath = path.join(os.homedir(), '.codex', 'config.toml');
+    if (fs.existsSync(configPath)) {
+      const toml = fs.readFileSync(configPath, 'utf8');
+      const match = toml.match(/^\s*model\s*=\s*["']([^"']+)["']/m);
+      if (match && match[1] && !models.includes(match[1].trim())) {
+        models.splice(1, 0, match[1].trim());
+      }
+    }
+  } catch {
+    // ignore unreadable config.toml
+  }
+  return models;
+}
+
+/**
+ * Parses NDJSON event lines emitted by `codex exec --json`.
+ */
+function parseCodexJsonlOutput(stdout) {
+  const lines = String(stdout || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  let threadId = null;
+  let lastAgentText = '';
+  let usage = null;
+  let errorMessage = null;
+
+  for (const line of lines) {
+    if (!line.startsWith('{') || !line.endsWith('}')) continue;
+    let evt;
+    try {
+      evt = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!evt || typeof evt !== 'object') continue;
+
+    if (evt.type === 'thread.started' && evt.thread_id) {
+      threadId = String(evt.thread_id);
+    } else if (evt.type === 'item.completed' && evt.item && typeof evt.item === 'object') {
+      const item = evt.item;
+      if (item.type === 'agent_message' || item.role === 'assistant') {
+        if (typeof item.text === 'string' && item.text.trim()) {
+          lastAgentText = item.text;
+        } else if (Array.isArray(item.content)) {
+          const joined = item.content
+            .map((part) => (typeof part === 'string' ? part : part?.text || ''))
+            .filter(Boolean)
+            .join('\n');
+          if (joined.trim()) {
+            lastAgentText = joined;
+          }
+        }
+      }
+    } else if (evt.type === 'turn.completed' && evt.usage && typeof evt.usage === 'object') {
+      const promptTokens = Number(evt.usage.input_tokens || 0);
+      const completionTokens = Number(evt.usage.output_tokens || 0);
+      usage = {
+        prompt_tokens: promptTokens,
+        completion_tokens: completionTokens,
+        total_tokens: promptTokens + completionTokens,
+        ...(evt.usage.cached_input_tokens !== undefined
+          ? { prompt_tokens_details: { cached_tokens: Number(evt.usage.cached_input_tokens || 0) } }
+          : {}),
+      };
+    } else if (evt.type === 'turn.failed') {
+      errorMessage = evt.error?.message || evt.message || 'Codex turn failed.';
+    } else if (evt.type === 'error') {
+      errorMessage = evt.message || evt.error?.message || 'Codex CLI error.';
+    }
+  }
+
+  return { threadId, text: lastAgentText, usage, error: errorMessage };
+}
+
+const TRANSIENT_CODEX_ERROR_PATTERN =
+  /ECONNRESET|ETIMEDOUT|stream disconnected|database is locked|SQLITE_BUSY|temporarily unavailable|502 Bad Gateway|503 Service Unavailable/i;
+
+function isTransientCodexError(err, stdout = '', stderr = '') {
+  if (err && typeof err.statusCode === 'number' && err.statusCode !== 500) {
+    return false;
+  }
+  const combined = `${err?.message || ''}\n${stderr || ''}\n${stdout || ''}`;
+  return TRANSIENT_CODEX_ERROR_PATTERN.test(combined);
+}
+
+/**
+ * Normalizes error messages from OpenAI Codex CLI into a clear human-readable string and HTTP status code.
+ */
+function extractCodexErrorDetails(err, stdout, stderr, code) {
+  const combined = `${err?.message || ''}\n${stderr || ''}\n${stdout || ''}`;
+  let statusCode = 500;
+  let message = err?.message || 'Unknown Codex bridge error';
+
+  if (/rate[_ ]limit|quota|usage limit|too many requests|429/i.test(combined)) {
+    statusCode = 429;
+    message = err?.message || 'OpenAI Codex rate limit or usage quota reached. Please retry shortly or switch model/endpoint.';
+  } else if (/timed out/i.test(combined)) {
+    statusCode = 504;
+    message = 'OpenAI Codex CLI timed out after 10m. Please retry or choose a lighter model.';
+  } else if (
+    /not logged in|authentication|unauthorized|invalid[_ ]api[_ ]key|401|missing .*api.?key|login required|sign in/i.test(
+      combined
+    )
+  ) {
+    statusCode = 401;
+    message =
+      'OpenAI Codex CLI authentication failed or missing. Run `codex login` in your terminal (ChatGPT Plus/Pro) or paste an OpenAI API key in Settings -> AI.';
+  } else if (/ENOENT|command not found|not recognized as an internal or external command/i.test(combined)) {
+    statusCode = 500;
+    message =
+      'OpenAI Codex CLI (`codex`) was not found. Install it with `npm install -g @openai/codex` and sign in via `codex login`.';
+  } else if (code !== 0) {
+    message = err?.message || String(stderr || '').trim() || `OpenAI Codex CLI exited with code ${code}`;
+  }
+
+  return { statusCode, message };
+}
+
+/**
+ * Executes a chat completion request via OpenAI Codex CLI (`codex exec`) and returns
+ * an OpenAI-formatted response object, mirroring the Antigravity Bridge protocol with
+ * native `--image` Vision, `--sandbox read-only`, `--output-last-message`, and retry handling.
+ */
+async function runCodexChatCompletion(body, authHeader = '', options = {}) {
+  const { bin, prefixArgs } = options.commandOverride || resolveCodexCommand();
+  const model = normalizeCodexModel(body?.model);
+  const { prompt, tempImageFiles } = buildAgyPromptFromOpenAI(body?.messages || [], body?.tools || [], {
+    nativeImageAttachments: true,
+    bridgeName: 'CODEX',
+    cliName: 'OpenAI Codex CLI',
+  });
+  const execFn = options.execFn || execProcess;
+  const retryDelaysMs = Array.isArray(options.retryDelaysMs) ? options.retryDelaysMs : [350, 900];
+  const bearerToken = extractBearerToken(authHeader);
+  const reasoningEffort = String(body?.reasoning_effort || body?.reasoning?.effort || '').trim().toLowerCase();
+
+  const outputMessageFile = path.join(
+    os.tmpdir(),
+    `mesheditor_codex_out_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.txt`
+  );
+
+  const baseArgs = [
+    ...prefixArgs,
+    'exec',
+    '--skip-git-repo-check',
+    '--sandbox',
+    'read-only',
+    '--json',
+    '--output-last-message',
+    outputMessageFile,
+  ];
+  if (model && model !== 'auto') {
+    baseArgs.push('--model', model);
+  }
+  if (['low', 'medium', 'high'].includes(reasoningEffort)) {
+    baseArgs.push('-c', `model_reasoning_effort="${reasoningEffort}"`);
+  }
+  for (const imgPath of tempImageFiles) {
+    baseArgs.push('--image', imgPath);
+  }
+  baseArgs.push('-');
+
+  const envOverrides = bearerToken
+    ? {
+        CODEX_API_KEY: bearerToken,
+        OPENAI_API_KEY: bearerToken,
+      }
+    : {};
+
+  const hasExecutedBabylonCode = (body?.messages || []).some(
+    (m) => m && m.role === 'tool' && m.name === 'modeler_execute_babylon_code'
+  );
+  const hasPriorToolResults = (body?.messages || []).some((m) => m && m.role === 'tool');
+
+  try {
+    let codexJsonl = null;
+    let finalContent = '';
+    let finalFormattedToolCalls = [];
+    let retryEmptyNudge = false;
+    const maxAttempts = 1 + retryDelaysMs.length;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        if (fs.existsSync(outputMessageFile)) {
+          fs.unlinkSync(outputMessageFile);
+        }
+      } catch {
+        // ignore stale temp file cleanup error
+      }
+
+      const attemptPrompt = retryEmptyNudge
+        ? `${prompt}\n\n[RETRY NOTICE: Your previous attempt returned an empty response with no content and no tool_calls. You MUST output a single valid JSON object containing a non-empty "content" string and/or at least one entry in "tool_calls". Do NOT call internal workspace tools or return an empty string.]`
+        : prompt;
+
+      const { code, stdout, stderr } = await execFn(bin, baseArgs, {
+        cwd: os.tmpdir(),
+        timeoutMs: 600000,
+        waitForJson: false,
+        label: 'OpenAI Codex CLI',
+        stdinText: attemptPrompt,
+        env: envOverrides,
+      });
+
+      codexJsonl = parseCodexJsonlOutput(stdout);
+
+      let outputFileText = '';
+      try {
+        if (fs.existsSync(outputMessageFile)) {
+          outputFileText = fs.readFileSync(outputMessageFile, 'utf8').trim();
+        }
+      } catch {
+        // ignore unreadable output file
+      }
+
+      const rawResponseText = outputFileText || codexJsonl.text || (!codexJsonl.error ? stdout : '');
+
+      if (codexJsonl.error || (code !== 0 && !String(rawResponseText || '').trim())) {
+        const errDetails = extractCodexErrorDetails(new Error(codexJsonl.error || ''), stdout, stderr, code);
+        const bridgeErr = new Error(errDetails.message);
+        bridgeErr.statusCode = errDetails.statusCode;
+
+        if (attempt < retryDelaysMs.length && isTransientCodexError(bridgeErr, stdout, stderr)) {
+          const delayMs = retryDelaysMs[attempt];
+          console.warn(
+            `[Codex Bridge] Transient CLI error (${bridgeErr.message}); retrying in ${delayMs}ms (attempt ${attempt + 2}/${maxAttempts})...`
+          );
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          continue;
+        }
+        throw bridgeErr;
+      }
+
+      const { content, toolCalls } = parseStructuredAgentResponse(rawResponseText, {
+        allowCodeFallback: !hasExecutedBabylonCode,
+      });
+
+      const formattedToolCalls = (toolCalls || [])
+        .filter((tc) => tc && typeof (tc.name || tc.function?.name) === 'string')
+        .map((tc, idx) => {
+          const fnName = tc.name || tc.function?.name;
+          const fnArgs = tc.arguments ?? tc.function?.arguments ?? {};
+          return {
+            id: `call_codex_${Date.now()}_${idx}`,
+            type: 'function',
+            function: {
+              name: fnName,
+              arguments: typeof fnArgs === 'string' ? fnArgs : JSON.stringify(fnArgs),
+            },
+          };
+        });
+
+      if (String(content || '').trim() || formattedToolCalls.length > 0) {
+        finalContent = content;
+        finalFormattedToolCalls = formattedToolCalls;
+        break;
+      }
+
+      if (hasPriorToolResults && isExplicitEmptyCompletionEnvelope(rawResponseText)) {
+        finalContent = 'Finished 3D mesh operations.';
+        finalFormattedToolCalls = [];
+        break;
+      }
+
+      const errDetails = extractCodexErrorDetails(new Error(codexJsonl.error || ''), stdout, stderr, code);
+      if (errDetails.statusCode !== 500) {
+        const bridgeErr = new Error(errDetails.message);
+        bridgeErr.statusCode = errDetails.statusCode;
+        throw bridgeErr;
+      }
+
+      const stderrSnippet = String(stderr || '').trim().slice(0, 240);
+      if (attempt < retryDelaysMs.length) {
+        const delayMs = retryDelaysMs[attempt];
+        console.warn(
+          `[Codex Bridge] Empty CLI response (code=${code}, stdoutLen=${String(stdout || '').length}${stderrSnippet ? `, stderr=${stderrSnippet}` : ''}); retrying in ${delayMs}ms (attempt ${attempt + 2}/${maxAttempts})...`
+        );
+        retryEmptyNudge = true;
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
+      }
+
+      throw new Error(codexJsonl.error || 'OpenAI Codex CLI returned an empty response with no tool calls or content.');
+    }
+
+    return {
+      id: `chatcmpl_codex_${codexJsonl?.threadId || Date.now()}`,
+      object: 'chat.completion',
+      created: Math.floor(Date.now() / 1000),
+      model,
+      choices: [
+        {
+          index: 0,
+          message: {
+            role: 'assistant',
+            content: finalContent || (finalFormattedToolCalls.length > 0 ? null : 'Finished 3D mesh operations.'),
+            ...(finalFormattedToolCalls.length > 0 ? { tool_calls: finalFormattedToolCalls } : {}),
+          },
+          finish_reason: finalFormattedToolCalls.length > 0 ? 'tool_calls' : 'stop',
+        },
+      ],
+      usage: codexJsonl?.usage || {},
+    };
+  } finally {
+    try {
+      if (fs.existsSync(outputMessageFile)) fs.unlinkSync(outputMessageFile);
+    } catch {
+      // ignore cleanup error
+    }
+    for (const f of tempImageFiles) {
+      try {
+        if (fs.existsSync(f)) fs.unlinkSync(f);
+      } catch {
+        // ignore cleanup error
+      }
+    }
+  }
+}
+
 const CLI_PROVIDERS = [
   {
     id: 'claude',
@@ -1383,7 +1834,7 @@ const CLI_PROVIDERS = [
   {
     id: 'codex',
     binary: process.env.CODEX_BIN || 'codex',
-    models: ['codex', 'codex-mini'],
+    models: ['gpt-5.3-codex', 'gpt-5.2-codex', 'gpt-5.1-codex-mini', 'codex'],
   },
   {
     id: 'gemini',
@@ -1436,6 +1887,9 @@ function extractToolCalls(text) {
 async function runLocalCliChatCompletion(body, options = {}) {
   const model = String(body?.model || 'claude-sonnet-4-5').trim();
   const provider = resolveProviderForModel(model);
+  if (provider.id === 'codex') {
+    return runCodexChatCompletion(body, options.authHeader || '', options);
+  }
   const { prompt, tempImageFiles } = buildAgyPromptFromOpenAI(body?.messages || [], body?.tools || []);
   const execFn = options.execFn || execProcess;
 
@@ -1443,11 +1897,6 @@ async function runLocalCliChatCompletion(body, options = {}) {
   if (provider.id === 'claude') {
     args = ['-p', prompt, '--output-format', 'text'];
     if (model && model !== 'claude') {
-      args.push('--model', model);
-    }
-  } else if (provider.id === 'codex') {
-    args = ['exec', prompt];
-    if (model && model !== 'codex') {
       args.push('--model', model);
     }
   } else {
@@ -1575,7 +2024,9 @@ function setupLocalAIBridgeRoutes(app) {
   app.post('/api/cli/v1/chat/completions', async (req, res) => {
     try {
       const parsed = await readRequestBody(req);
-      const responsePayload = await runLocalCliChatCompletion(parsed);
+      const responsePayload = await runLocalCliChatCompletion(parsed, {
+        authHeader: req.headers.authorization || '',
+      });
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify(responsePayload));
@@ -1588,6 +2039,77 @@ function setupLocalAIBridgeRoutes(app) {
           error: {
             message: err.message || 'Local CLI bridge request failed.',
             type: 'local_cli_bridge_error',
+            code: status,
+          },
+        })
+      );
+    }
+  });
+
+  const handleSkillsRequest = (_req, res) => {
+    try {
+      const { getDiscoveredSkills } = require('./sync-skills');
+      const skills = getDiscoveredSkills();
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(skills));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ error: { message: err.message || String(err) } }));
+    }
+  };
+
+  // OpenAI Codex CLI Bridge (`/api/codex/v1/*`) — mirrors Antigravity Bridge with native Vision & read-only sandbox
+  app.use('/api/codex/v1', (req, res, next) => {
+    applyLocalBridgeCorsHeaders(req, res);
+    if (req.method === 'OPTIONS') {
+      res.statusCode = 204;
+      res.end();
+      return;
+    }
+    next();
+  });
+
+  app.get('/api/codex/v1/models', (_req, res) => {
+    try {
+      const models = listCodexModels();
+      res.setHeader('Content-Type', 'application/json');
+      res.end(
+        JSON.stringify({
+          object: 'list',
+          data: models.map((id) => ({ id, object: 'model', owned_by: 'openai-codex-cli' })),
+        })
+      );
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ error: { message: err.message || String(err) } }));
+    }
+  });
+
+  app.get('/api/codex/v1/skills', handleSkillsRequest);
+
+  app.post('/api/codex/v1/chat/completions', async (req, res) => {
+    try {
+      const parsed = await readRequestBody(req);
+      const responsePayload = await runCodexChatCompletion(parsed, req.headers.authorization || '');
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(responsePayload));
+    } catch (err) {
+      const status = err.statusCode || 500;
+      res.statusCode = status;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(
+        JSON.stringify({
+          error: {
+            message: `Codex Bridge Error: ${err.message || String(err)}`,
+            type:
+              status === 401
+                ? 'authentication_error'
+                : status === 429
+                  ? 'insufficient_quota'
+                  : 'codex_cli_bridge_error',
             code: status,
           },
         })
@@ -1666,19 +2188,6 @@ function setupLocalAIBridgeRoutes(app) {
     }
   });
 
-  const handleSkillsRequest = (_req, res) => {
-    try {
-      const { getDiscoveredSkills } = require('./sync-skills');
-      const skills = getDiscoveredSkills();
-      res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify(skills));
-    } catch (err) {
-      res.statusCode = 500;
-      res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify({ error: { message: err.message || String(err) } }));
-    }
-  };
-
   app.get('/api/skills', handleSkillsRequest);
   app.get('/api/antigravity/v1/skills', handleSkillsRequest);
 
@@ -1756,7 +2265,9 @@ function startStandaloneBridgeServer(
     if (req.method === 'POST' && urlPath === '/api/cli/v1/chat/completions') {
       try {
         const parsed = await readRequestBody(req);
-        const result = await runLocalCliChatCompletion(parsed);
+        const result = await runLocalCliChatCompletion(parsed, {
+          authHeader: req.headers.authorization || '',
+        });
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(result));
       } catch (err) {
@@ -1767,6 +2278,63 @@ function startStandaloneBridgeServer(
             error: {
               message: err.message || 'Local CLI bridge request failed.',
               type: 'local_cli_bridge_error',
+              code: status,
+            },
+          })
+        );
+      }
+      return;
+    }
+
+    if (req.method === 'GET' && urlPath === '/api/codex/v1/models') {
+      try {
+        const models = listCodexModels();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            object: 'list',
+            data: models.map((id) => ({ id, object: 'model', owned_by: 'openai-codex-cli' })),
+          })
+        );
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: err.message || String(err) } }));
+      }
+      return;
+    }
+
+    if (req.method === 'GET' && urlPath === '/api/codex/v1/skills') {
+      try {
+        const { getDiscoveredSkills } = require('./sync-skills');
+        const skills = getDiscoveredSkills();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(skills));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: err.message || String(err) } }));
+      }
+      return;
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/codex/v1/chat/completions') {
+      try {
+        const parsed = await readRequestBody(req);
+        const result = await runCodexChatCompletion(parsed, req.headers.authorization || '');
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(result));
+      } catch (err) {
+        const status = err.statusCode || 500;
+        res.writeHead(status, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            error: {
+              message: `Codex Bridge Error: ${err.message || String(err)}`,
+              type:
+                status === 401
+                  ? 'authentication_error'
+                  : status === 429
+                    ? 'insufficient_quota'
+                    : 'codex_cli_bridge_error',
               code: status,
             },
           })
@@ -1887,7 +2455,7 @@ function startStandaloneBridgeServer(
     if (!options.silent) {
       const displayHost = host === '0.0.0.0' ? 'localhost' : host;
       console.log(`[Local AI Bridge] OpenAI-compatible server listening on http://${displayHost}:${port} (bound to ${host})`);
-      console.log(`[Local AI Bridge] Active routes: /api/copilot/v1, /api/antigravity/v1, /api/cli/v1, /api/mcp, /sdapi`);
+      console.log(`[Local AI Bridge] Active routes: /api/codex/v1, /api/copilot/v1, /api/antigravity/v1, /api/cli/v1, /api/mcp, /sdapi`);
     }
   });
 
@@ -1901,21 +2469,29 @@ if (require.main === module) {
 module.exports = {
   DEFAULT_AGY_MODELS,
   DEFAULT_COPILOT_CLI_MODELS,
+  DEFAULT_CODEX_MODELS,
   CLI_PROVIDERS,
   resolveAgyBinary,
   resolveCopilotCommand,
+  resolveCodexCommand,
   resolveProviderForModel,
   normalizeAgyModel,
   normalizeCopilotModel,
+  normalizeCodexModel,
   listAgyModels,
+  listCodexModels,
   buildAgyPromptFromOpenAI,
   parseStructuredAgentResponse,
   extractToolCalls,
   parseLastAgyJson,
+  parseCodexJsonlOutput,
   isTransientBridgeStartupError,
+  isTransientCodexError,
   extractBridgeErrorDetails,
+  extractCodexErrorDetails,
   runAgyChatCompletion,
   runCopilotChatCompletion,
+  runCodexChatCompletion,
   runLocalCliChatCompletion,
   applyLocalBridgeCorsHeaders,
   ensureExtendedCliPath,

@@ -967,6 +967,215 @@ describe('Multi-Protocol LLM Integrations & Settings UI Clarity', () => {
       s2.close();
       await new Promise<void>((resolve) => s1.close(() => resolve()));
     });
+
+    it('supports OpenAI Codex CLI Bridge (/api/codex/v1) with native Vision, read-only sandbox, JSONL usage, retries, and UI preset', async () => {
+      const fs = require('fs');
+      const http = require('http');
+      const codexPreset = AI_ENDPOINT_PRESETS.find((p) => p.id === 'codex');
+      expect(codexPreset).toBeDefined();
+      expect(codexPreset?.baseUrl).toBe('/api/codex/v1');
+      expect(codexPreset?.defaultModel).toBe('auto');
+      expect(codexPreset?.requiresKey).toBe(false);
+
+      expect(
+        resolveChatEndpointUrl({ protocol: 'openai', baseUrl: '/api/codex/v1' })
+      ).toBe('/api/codex/v1/chat/completions');
+      expect(
+        resolveModelsEndpointUrl({ protocol: 'openai', baseUrl: '/api/codex/v1' })
+      ).toBe('/api/codex/v1/models');
+      expect(service.aiAgent.getProxyUrlCandidates('/api/codex/v1/chat/completions')).toEqual([
+        '/api/codex/v1/chat/completions',
+        'http://localhost:8787/api/codex/v1/chat/completions',
+      ]);
+
+      // Verify model normalization for /api/codex/v1
+      expect(service.aiAgent.normalizeModelName('codex', '/api/codex/v1')).toBe('auto');
+      expect(service.aiAgent.normalizeModelName('codex-mini', '/api/codex/v1')).toBe('gpt-5.1-codex-mini');
+      expect(service.aiAgent.normalizeModelName('gpt-5.3-codex', '/api/codex/v1')).toBe('gpt-5.3-codex');
+      expect(service.aiAgent.normalizeModelName('gemini-3.8-flash-medium', '/api/codex/v1')).toBe('auto');
+
+      // Verify UI Quick Preset chip & endpoint badge render "Codex - auto" without requiring an API key
+      app = new MeshEditorApp({ container, engine: new NullEngine() });
+      (container.querySelector('#btnSettings') as HTMLButtonElement).click();
+      (container.querySelector('#settingsTabBtnAI') as HTMLButtonElement).click();
+
+      const codexChip = container.querySelector('#aiPresetChips [data-preset="codex"]') as HTMLButtonElement;
+      expect(codexChip).toBeTruthy();
+      codexChip.click();
+      expect((container.querySelector('#aiEndpointUrlInput') as HTMLInputElement).value).toBe('/api/codex/v1');
+      expect((container.querySelector('#aiModelInput') as HTMLInputElement).value).toBe('auto');
+      expect(app.service.aiAgent.isAIConfigured()).toBe(true);
+      const endpointSummary = container.querySelector('#aiEndpointSummaryText') as HTMLElement;
+      expect(endpointSummary?.textContent).toBe('Codex - auto');
+
+      // Verify runCodexChatCompletion passes read-only sandbox, skip-git-repo-check, --image, --output-last-message, stdin prompt, and forwards API key
+      const bridge = require('../../scripts/local-ai-bridge.js');
+      let capturedArgs: string[] = [];
+      let capturedEnv: Record<string, string> = {};
+      let capturedStdin = '';
+      const bridgeRes = await bridge.runCodexChatCompletion(
+        {
+          model: 'gpt-5.3-codex',
+          reasoning_effort: 'high',
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: 'Build a medieval shield from this reference' },
+                {
+                  type: 'image_url',
+                  image_url: {
+                    url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+                  },
+                },
+              ],
+            },
+          ],
+          tools: [
+            {
+              type: 'function',
+              function: { name: 'modeler_create_primitive', description: 'Create primitive', parameters: {} },
+            },
+          ],
+        },
+        'Bearer sk-codex-test-key',
+        {
+          commandOverride: { bin: 'codex', prefixArgs: [] },
+          retryDelaysMs: [0],
+          execFn: async (_bin: string, args: string[], opts: any) => {
+            capturedArgs = args;
+            capturedEnv = opts.env || {};
+            capturedStdin = opts.stdinText || '';
+            const outIdx = args.indexOf('--output-last-message');
+            if (outIdx >= 0 && args[outIdx + 1]) {
+              fs.writeFileSync(
+                args[outIdx + 1],
+                JSON.stringify({
+                  content: 'Building shield.',
+                  tool_calls: [{ name: 'modeler_create_primitive', arguments: { shape: 'Cylinder', name: 'Codex_Shield' } }],
+                })
+              );
+            }
+            return {
+              code: 0,
+              stdout: [
+                JSON.stringify({ type: 'thread.started', thread_id: 'thr_codex_123' }),
+                JSON.stringify({
+                  type: 'turn.completed',
+                  usage: { input_tokens: 900, cached_input_tokens: 200, output_tokens: 150 },
+                }),
+              ].join('\n'),
+              stderr: '',
+            };
+          },
+        }
+      );
+
+      expect(capturedArgs).toContain('exec');
+      expect(capturedArgs).toContain('--skip-git-repo-check');
+      expect(capturedArgs).toContain('--sandbox');
+      expect(capturedArgs).toContain('read-only');
+      expect(capturedArgs).toContain('--json');
+      expect(capturedArgs).toContain('--output-last-message');
+      expect(capturedArgs).toContain('--model');
+      expect(capturedArgs).toContain('gpt-5.3-codex');
+      expect(capturedArgs).toContain('--image');
+      expect(capturedArgs[capturedArgs.length - 1]).toBe('-');
+      expect(capturedArgs).toContain('model_reasoning_effort="high"');
+      expect(capturedStdin).toContain('CRITICAL CODEX BRIDGE PROTOCOL');
+      expect(capturedEnv.CODEX_API_KEY).toBe('sk-codex-test-key');
+      expect(capturedEnv.OPENAI_API_KEY).toBe('sk-codex-test-key');
+      expect(bridgeRes.id).toBe('chatcmpl_codex_thr_codex_123');
+      expect(bridgeRes.choices[0].finish_reason).toBe('tool_calls');
+      expect(bridgeRes.choices[0].message.tool_calls[0].function.name).toBe('modeler_create_primitive');
+      expect(bridgeRes.usage).toEqual({
+        prompt_tokens: 900,
+        completion_tokens: 150,
+        total_tokens: 1050,
+        prompt_tokens_details: { cached_tokens: 200 },
+      });
+
+      // Verify JSONL agent_message fallback + retry on empty response + omitting --model for 'auto'
+      let callCount = 0;
+      let autoArgs: string[] = [];
+      const retryRes = await bridge.runCodexChatCompletion(
+        {
+          model: 'auto',
+          messages: [{ role: 'user', content: 'Say hello' }],
+        },
+        '',
+        {
+          commandOverride: { bin: 'codex', prefixArgs: [] },
+          retryDelaysMs: [0],
+          execFn: async (_bin: string, args: string[]) => {
+            callCount++;
+            autoArgs = args;
+            if (callCount === 1) {
+              return { code: 0, stdout: '', stderr: '' };
+            }
+            return {
+              code: 0,
+              stdout: JSON.stringify({
+                type: 'item.completed',
+                item: {
+                  type: 'agent_message',
+                  text: JSON.stringify({ content: 'Ready to model!', tool_calls: [] }),
+                },
+              }),
+              stderr: '',
+            };
+          },
+        }
+      );
+      expect(callCount).toBe(2);
+      expect(autoArgs).not.toContain('--model');
+      expect(retryRes.choices[0].message.content).toBe('Ready to model!');
+
+      // Verify 401 authentication error classification
+      await expect(
+        bridge.runCodexChatCompletion(
+          { model: 'auto', messages: [{ role: 'user', content: 'Hi' }] },
+          '',
+          {
+            commandOverride: { bin: 'codex', prefixArgs: [] },
+            retryDelaysMs: [0],
+            execFn: async () => ({
+              code: 1,
+              stdout: JSON.stringify({ type: 'error', message: 'Not logged in: authentication required' }),
+              stderr: '',
+            }),
+          }
+        )
+      ).rejects.toMatchObject({ statusCode: 401 });
+
+      // Verify standalone bridge exposes GET /api/codex/v1/models
+      const server = bridge.startStandaloneBridgeServer(0, { silent: true });
+      await new Promise<void>((resolve) => server.once('listening', () => resolve()));
+      const port = (server.address() as any).port;
+      try {
+        const modelsJson = await new Promise<any>((resolve, reject) => {
+          http
+            .get(`http://127.0.0.1:${port}/api/codex/v1/models`, (res: any) => {
+              let data = '';
+              res.on('data', (chunk: string) => (data += chunk));
+              res.on('end', () => {
+                try {
+                  resolve({ statusCode: res.statusCode, body: JSON.parse(data) });
+                } catch (e) {
+                  reject(e);
+                }
+              });
+            })
+            .on('error', reject);
+        });
+        expect(modelsJson.statusCode).toBe(200);
+        expect(modelsJson.body.object).toBe('list');
+        expect(modelsJson.body.data.map((m: any) => m.id)).toContain('auto');
+        expect(modelsJson.body.data.map((m: any) => m.id)).toContain('gpt-5.3-codex');
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    });
   });
 
   describe('Token Usage Tracking & Optional Cost Hover Popup', () => {

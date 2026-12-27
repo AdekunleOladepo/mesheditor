@@ -68,7 +68,7 @@ npm install
 npm run dev
 ```
 
-Open **http://localhost:8080** in your browser. During `npm run dev`, the Webpack Dev Server automatically mounts all Local AI Bridge & MCP routes at `/api/copilot/v1/`, `/api/antigravity/v1/`, `/api/cli/v1/`, and `/api/mcp/`.
+Open **http://localhost:8080** in your browser. During `npm run dev`, the Webpack Dev Server automatically mounts all Local AI Bridge & MCP routes at `/api/codex/v1/`, `/api/copilot/v1/`, `/api/antigravity/v1/`, `/api/cli/v1/`, and `/api/mcp/`.
 
 ### Production Web Build & Standalone Bridge
 
@@ -291,7 +291,7 @@ Open **Tools → AI Mesh Agent (`✨`)** and click **Settings (`⚙`)** to confi
 
 | Endpoint Preset     | Base URL                                                  | Recommended Models                                    | Description                                                                                                                                                |
 | :------------------ | :-------------------------------------------------------- | :---------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Local AI Bridge** | `/api/copilot/v1`, `/api/antigravity/v1`, `/api/cli/v1`   | `auto`, `claude-sonnet-5.5`, `gemini-3.8-flash-high`  | Unified zero-CORS local bridge for GitHub Copilot CLI (`copilot`), Antigravity (`agy`), Claude Code (`claude`), Codex (`codex`), and Gemini CLI (`gemini`) |
+| **Local AI Bridge** | `/api/codex/v1`, `/api/copilot/v1`, `/api/antigravity/v1`, `/api/cli/v1` | `auto`, `gpt-5.3-codex`, `claude-sonnet-5.5`, `gemini-3.8-flash-high` | Unified zero-CORS local bridge for OpenAI Codex CLI (`codex`), GitHub Copilot CLI (`copilot`), Antigravity (`agy`), Claude Code (`claude`), and Gemini CLI (`gemini`) |
 | **oMLX (Local)**    | `http://localhost:8000/v1`                                | `mlx-community/Qwen2.5-Coder-32B-Instruct`            | Local Apple Silicon MLX inference server                                                                                                                   |
 | **Ollama (Local)**  | `http://localhost:11434/v1`                               | `qwen2.5-coder:32b`, `llama3.3:70b`                   | Local Ollama server                                                                                                                                        |
 | **LM Studio**       | `http://localhost:1234/v1`                                | Any loaded GGUF model                                 | Local LM Studio OpenAI-compatible server                                                                                                                   |

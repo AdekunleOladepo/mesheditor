@@ -466,16 +466,16 @@ export class AIAgentService {
     let m = (model || DEFAULT_AI_AGENT_CONFIG.model).trim();
     const url = (baseUrl ?? this.config?.baseUrl ?? '').toLowerCase();
 
-    if (url.includes('/api/antigravity') || url.includes('localhost:8787') || url.includes('127.0.0.1:8787')) {
+    if (url.includes('/api/codex')) {
       const lower = m.toLowerCase();
-      if (lower === 'gemini-3.8-flash' || lower === 'gemini-3-flash-preview' || lower === 'gemini-3-flash' || lower === 'gemini-2.5-pro') {
-        return 'gemini-3.8-flash-medium';
+      if (!lower || lower === 'auto' || lower === 'default' || lower === 'codex') {
+        return 'auto';
       }
-      if (lower === 'gemini-3.1-pro-preview' || lower === 'gemini-4-argon') {
-        return 'gemini-4-argon-medium';
+      if (lower === 'codex-mini') {
+        return 'gpt-5.1-codex-mini';
       }
-      if (lower === 'gemini-4-hydrogen' || lower === 'hydrogen') {
-        return 'gemini-4-hydrogen-medium';
+      if (lower.startsWith('gemini-') || lower.startsWith('claude-')) {
+        return 'auto';
       }
       return m;
     }
@@ -492,6 +492,20 @@ export class AIAgentService {
         lower.startsWith('openai/')
       ) {
         return 'auto';
+      }
+      return m;
+    }
+
+    if (url.includes('/api/antigravity') || url.includes('localhost:8787') || url.includes('127.0.0.1:8787')) {
+      const lower = m.toLowerCase();
+      if (lower === 'gemini-3.8-flash' || lower === 'gemini-3-flash-preview' || lower === 'gemini-3-flash' || lower === 'gemini-2.5-pro') {
+        return 'gemini-3.8-flash-medium';
+      }
+      if (lower === 'gemini-3.1-pro-preview' || lower === 'gemini-4-argon') {
+        return 'gemini-4-argon-medium';
+      }
+      if (lower === 'gemini-4-hydrogen' || lower === 'hydrogen') {
+        return 'gemini-4-hydrogen-medium';
       }
       return m;
     }
@@ -844,7 +858,7 @@ export class AIAgentService {
     if (preset && !preset.requiresKey) {
       return true;
     }
-    if (/(localhost|127\.0\.0\.1|0\.0\.0\.0|\/api\/antigravity)/i.test(cfg.baseUrl)) {
+    if (/(localhost|127\.0\.0\.1|0\.0\.0\.0|\/api\/antigravity|\/api\/codex|\/api\/copilot|\/api\/cli)/i.test(cfg.baseUrl)) {
       return true;
     }
     return Boolean(cfg.apiKey && cfg.apiKey.trim().length > 0);
@@ -1144,13 +1158,13 @@ export class AIAgentService {
   }
 
   /**
-   * Builds candidate URLs for Local AI Bridge endpoints (`/api/copilot/v1`, `/api/cli/v1`, `/api/antigravity/v1`),
+   * Builds candidate URLs for Local AI Bridge endpoints (`/api/codex/v1`, `/api/copilot/v1`, `/api/cli/v1`, `/api/antigravity/v1`),
    * falling back to the standalone / Electron embedded bridge (`http://localhost:8787/...`) when running on
    * static hosts (e.g. GitHub Pages) or `file://` in packaged Electron apps.
    */
   public getProxyUrlCandidates(url: string): string[] {
     const isFileProtocol = typeof window !== 'undefined' && window.location?.protocol === 'file:';
-    if (url.startsWith('/api/copilot/v1') || url.startsWith('/api/cli/v1')) {
+    if (url.startsWith('/api/codex/v1') || url.startsWith('/api/copilot/v1') || url.startsWith('/api/cli/v1')) {
       const localBridgeUrl = `http://localhost:8787${url}`;
       return isFileProtocol ? [localBridgeUrl] : [url, localBridgeUrl];
     }
@@ -1182,7 +1196,8 @@ export class AIAgentService {
         const res = await fetchFn(candidate, init);
         if (
           !isLast &&
-          (candidate.startsWith('/api/copilot/v1') ||
+          (candidate.startsWith('/api/codex/v1') ||
+            candidate.startsWith('/api/copilot/v1') ||
             candidate.startsWith('/api/cli/v1') ||
             candidate.startsWith('/api/antigravity/v1')) &&
           (res.status === 404 || res.status === 405)
@@ -1272,7 +1287,7 @@ export class AIAgentService {
 
     const fetchFn = this.customFetch || globalThis.fetch.bind(globalThis);
     const isCliBridgeTest =
-      /\/api\/copilot|\/api\/cli|\/api\/antigravity|localhost:8787|127\.0\.0\.1:8787|localhost:8788|127\.0\.0\.1:8788/i.test(
+      /\/api\/codex|\/api\/copilot|\/api\/cli|\/api\/antigravity|localhost:8787|127\.0\.0\.1:8787|localhost:8788|127\.0\.0\.1:8788/i.test(
         rawBaseUrl
       );
     const timeoutMs = isCliBridgeTest ? 60000 : 20000;
@@ -3547,10 +3562,11 @@ Fix EVERY issue listed above NOW using the appropriate \`modeler_*\` tools:
         errText = await retryRes.text().catch(() => '');
       }
 
-      // Retry transient Antigravity CLI conversation-initialization races (e.g. empty conversation id)
+      // Retry transient Antigravity/Codex CLI bridge startup races (e.g. empty conversation id)
       // or occasional empty CLI responses from the bridge
       const isAgyBridge =
         url.toLowerCase().includes('/api/antigravity') ||
+        url.toLowerCase().includes('/api/codex') ||
         url.includes('localhost:8787') ||
         url.includes('127.0.0.1:8787');
       const isTransientStartupErr =
