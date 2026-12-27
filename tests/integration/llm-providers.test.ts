@@ -986,6 +986,7 @@ describe('Multi-Protocol LLM Integrations & Settings UI Clarity', () => {
       expect(service.aiAgent.getProxyUrlCandidates('/api/codex/v1/chat/completions')).toEqual([
         '/api/codex/v1/chat/completions',
         'http://localhost:8787/api/codex/v1/chat/completions',
+        'http://127.0.0.1:8787/api/codex/v1/chat/completions',
       ]);
 
       // Verify model normalization for /api/codex/v1
@@ -1451,6 +1452,120 @@ describe('Multi-Protocol LLM Integrations & Settings UI Clarity', () => {
       // Switching to Claude hides the Codex auth panel again
       (container.querySelector('#aiPresetChips [data-preset="anthropic"]') as HTMLButtonElement).click();
       expect(authBox.style.display).toBe('none');
+    });
+
+    it('auto-downloads standalone native OpenAI Codex binary on machines without codex or npm/npx', async () => {
+      const fs = require('fs');
+      const os = require('os');
+      const path = require('path');
+      const { EventEmitter } = require('events');
+      const bridge = require('../../scripts/local-ai-bridge.js');
+
+      // 1. Verify official standalone release asset mapping across platforms
+      expect(bridge.getCodexReleaseAssetSpec('darwin', 'arm64')?.assetName).toBe('codex-aarch64-apple-darwin.tar.gz');
+      expect(bridge.getCodexReleaseAssetSpec('darwin', 'x64')?.assetName).toBe('codex-x86_64-apple-darwin.tar.gz');
+      expect(bridge.getCodexReleaseAssetSpec('win32', 'x64')).toMatchObject({
+        assetName: 'codex-x86_64-pc-windows-msvc.exe',
+        archiveType: 'binary',
+      });
+      expect(bridge.getCodexReleaseAssetSpec('linux', 'x64')?.assetName).toBe('codex-x86_64-unknown-linux-musl.tar.gz');
+
+      // 2. Verify installStandaloneCodexBinary downloads, extracts, installs executable, and cleans up temps
+      const tempBinDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mesheditor-codex-bin-'));
+      try {
+        const installRes = await bridge.installStandaloneCodexBinary({
+          binDirOverride: tempBinDir,
+          platform: 'darwin',
+          arch: 'arm64',
+          downloadFn: async (_url: string, destPath: string, onProgress: any) => {
+            onProgress({ downloadedBytes: 50, totalBytes: 100, progress: 50 });
+            fs.writeFileSync(destPath, 'fake-archive-bytes');
+            onProgress({ downloadedBytes: 100, totalBytes: 100, progress: 100 });
+            return { downloadedBytes: 100, totalBytes: 100 };
+          },
+          extractFn: async (_archivePath: string, extractDir: string) => {
+            fs.writeFileSync(path.join(extractDir, 'codex-aarch64-apple-darwin'), '#!/bin/sh\necho codex\n');
+          },
+        });
+        expect(installRes.installed).toBe(true);
+        expect(fs.existsSync(installRes.binPath)).toBe(true);
+
+        // 3. Verify startCodexLogin auto-installs and chains `codex login` when neither codex nor npx exists
+        let chainedBin = '';
+        let chainedArgs: string[] = [];
+        const fakeChild: any = new EventEmitter();
+        fakeChild.stdout = new EventEmitter();
+        fakeChild.stderr = new EventEmitter();
+        fakeChild.kill = () => {};
+
+        const loginStart = await bridge.startCodexLogin({
+          commandOverride: { bin: 'npx', prefixArgs: ['--yes', '@openai/codex@latest'] },
+          npxAvailableOverride: false,
+          platform: 'darwin',
+          arch: 'arm64',
+          initialWaitMs: 50,
+          installFn: async () => ({ installed: true, binPath: installRes.binPath }),
+          spawnFn: (bin: string, args: string[]) => {
+            chainedBin = bin;
+            chainedArgs = args;
+            setTimeout(() => fakeChild.emit('exit', 0), 10);
+            return fakeChild;
+          },
+        });
+        expect(loginStart.started).toBe(true);
+        expect(loginStart.installInProgress).toBe(true);
+
+        await new Promise((r) => setTimeout(r, 80));
+        expect(chainedBin).toBe(installRes.binPath);
+        expect(chainedArgs).toEqual(['login']);
+      } finally {
+        fs.rmSync(tempBinDir, { recursive: true, force: true });
+      }
+
+      // 4. Verify Settings UI keeps Sign in with ChatGPT enabled when npm/npx is absent and renders download progress
+      app = new MeshEditorApp({ container, engine: new NullEngine() });
+      let mockInstallInProgress = false;
+      app.service.aiAgent.customFetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/codex/v1/auth/status')) {
+          return new Response(
+            JSON.stringify({
+              loggedIn: false,
+              method: 'none',
+              detail: 'Not signed in',
+              cliInstalled: false,
+              installSource: 'npx',
+              npxAvailable: false,
+              autoInstallSupported: true,
+              installInProgress: mockInstallInProgress,
+              installStage: mockInstallInProgress ? 'downloading' : 'idle',
+              installProgress: mockInstallInProgress ? 42 : null,
+              installDownloadedBytes: mockInstallInProgress ? 52 * 1024 * 1024 : 0,
+              installTotalBytes: mockInstallInProgress ? 125 * 1024 * 1024 : 0,
+              loginInProgress: false,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }) as typeof fetch;
+
+      (container.querySelector('#btnSettings') as HTMLButtonElement).click();
+      (container.querySelector('#settingsTabBtnAI') as HTMLButtonElement).click();
+      (container.querySelector('#aiPresetChips [data-preset="codex"]') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 30));
+
+      const btnSignIn = container.querySelector('#btnCodexSignIn') as HTMLButtonElement;
+      const statusText = container.querySelector('#aiCodexAuthStatusText') as HTMLElement;
+      expect(btnSignIn.disabled).toBe(false);
+      expect(statusText.textContent).toContain('no npm needed');
+
+      mockInstallInProgress = true;
+      (container.querySelector('#btnCodexRefreshAuth') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(btnSignIn.disabled).toBe(true);
+      expect(statusText.textContent).toContain('42%');
+      expect(statusText.textContent).toContain('52.0 / 125 MB');
     });
   });
 

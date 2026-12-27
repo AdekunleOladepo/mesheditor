@@ -1270,6 +1270,29 @@ export class SettingsUIService {
           return true;
         }
 
+        if (status.installInProgress) {
+          setCodexDotState('pending');
+          if (codexAuthStatusText) {
+            if (status.installStage === 'extracting') {
+              codexAuthStatusText.textContent =
+                'Extracting official OpenAI Codex runtime... ChatGPT sign-in will open automatically.';
+            } else {
+              const pctText = typeof status.installProgress === 'number' ? ` ${status.installProgress}%` : '';
+              const dlMb = status.installDownloadedBytes ? (status.installDownloadedBytes / (1024 * 1024)).toFixed(1) : null;
+              const totMb = status.installTotalBytes ? (status.installTotalBytes / (1024 * 1024)).toFixed(0) : null;
+              const sizeText = dlMb && totMb ? ` (${dlMb} / ${totMb} MB)` : dlMb ? ` (${dlMb} MB)` : '';
+              codexAuthStatusText.textContent = `Downloading official OpenAI Codex runtime...${pctText}${sizeText}`;
+            }
+          }
+          if (btnCodexSignIn) {
+            btnCodexSignIn.style.display = 'inline-flex';
+            btnCodexSignIn.disabled = true;
+          }
+          if (btnCodexSignOut) btnCodexSignOut.style.display = 'none';
+          updateCodexAuthLink(null);
+          return false;
+        }
+
         if (status.loginInProgress) {
           setCodexDotState('pending');
           if (codexAuthStatusText) {
@@ -1287,11 +1310,12 @@ export class SettingsUIService {
           return false;
         }
 
-        if (status.loginError) {
+        const activeErr = status.loginError || status.installError;
+        if (activeErr) {
           this.stopCodexAuthPolling();
           setCodexDotState('offline');
           if (codexAuthStatusText) {
-            codexAuthStatusText.textContent = `Sign-in failed: ${status.loginError}`;
+            codexAuthStatusText.textContent = `Sign-in failed: ${activeErr}`;
           }
           if (btnCodexSignIn) {
             btnCodexSignIn.style.display = 'inline-flex';
@@ -1303,7 +1327,7 @@ export class SettingsUIService {
         }
 
         setCodexDotState('idle');
-        if (!status.cliInstalled && !status.npxAvailable) {
+        if (!status.cliInstalled && !status.npxAvailable && !status.autoInstallSupported) {
           if (codexAuthStatusText) {
             codexAuthStatusText.textContent =
               'OpenAI Codex CLI and Node.js (npx) were not found. Install Node.js or run `npm install -g @openai/codex`.';
@@ -1316,7 +1340,9 @@ export class SettingsUIService {
           if (codexAuthStatusText) {
             codexAuthStatusText.textContent = status.cliInstalled
               ? 'Not signed in. Click "Sign in with ChatGPT" to connect your ChatGPT Plus/Pro/Team subscription.'
-              : 'Not signed in. Click "Sign in with ChatGPT" (runs OpenAI Codex automatically via npx — no manual install needed).';
+              : status.npxAvailable
+                ? 'Not signed in. Click "Sign in with ChatGPT" (runs OpenAI Codex automatically via npx — no manual install needed).'
+                : 'Not signed in. Click "Sign in with ChatGPT" to automatically download the standalone OpenAI Codex runtime (one-time, no npm needed) and sign in.';
           }
           if (btnCodexSignIn) {
             btnCodexSignIn.style.display = 'inline-flex';
@@ -1349,7 +1375,7 @@ export class SettingsUIService {
     const startCodexAuthPolling = () => {
       this.stopCodexAuthPolling();
       let polls = 0;
-      const maxPolls = 90; // 3 minutes at 2s intervals
+      const maxPolls = 180; // Up to 6 minutes (covers one-time runtime download + browser sign-in)
       this.codexAuthPollTimer = setInterval(async () => {
         polls += 1;
         if (polls > maxPolls) {
@@ -1373,7 +1399,7 @@ export class SettingsUIService {
       }
       this.setSettingsInlineFeedback(
         'aiEndpointFeedback',
-        'Opening OpenAI ChatGPT sign-in in your browser...',
+        'Starting OpenAI Codex sign-in...',
         'info'
       );
       try {
@@ -1382,7 +1408,7 @@ export class SettingsUIService {
           codexAuthStatusText.textContent = res.message || 'Complete sign-in in your browser...';
         }
         updateCodexAuthLink(res.loginUrl);
-        if (res.loginInProgress) {
+        if (res.installInProgress || res.loginInProgress) {
           startCodexAuthPolling();
         } else {
           await refreshCodexAuthStatus({ notifyOnSignIn: true });

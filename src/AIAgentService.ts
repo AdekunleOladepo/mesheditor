@@ -1165,12 +1165,14 @@ export class AIAgentService {
   public getProxyUrlCandidates(url: string): string[] {
     const isFileProtocol = typeof window !== 'undefined' && window.location?.protocol === 'file:';
     if (url.startsWith('/api/codex/v1') || url.startsWith('/api/copilot/v1') || url.startsWith('/api/cli/v1')) {
-      const localBridgeUrl = `http://localhost:8787${url}`;
-      return isFileProtocol ? [localBridgeUrl] : [url, localBridgeUrl];
+      const localhostUrl = `http://localhost:8787${url}`;
+      const loopbackUrl = `http://127.0.0.1:8787${url}`;
+      return isFileProtocol ? [localhostUrl, loopbackUrl] : [url, localhostUrl, loopbackUrl];
     }
     if (url.startsWith('/api/antigravity/v1')) {
-      const localBridgeUrl = url.replace(/^\/api\/antigravity\/v1/, 'http://localhost:8787/v1');
-      return isFileProtocol ? [localBridgeUrl] : [url, localBridgeUrl];
+      const localhostUrl = url.replace(/^\/api\/antigravity\/v1/, 'http://localhost:8787/v1');
+      const loopbackUrl = url.replace(/^\/api\/antigravity\/v1/, 'http://127.0.0.1:8787/v1');
+      return isFileProtocol ? [localhostUrl, loopbackUrl] : [url, localhostUrl, loopbackUrl];
     }
     return [url];
   }
@@ -1278,8 +1280,15 @@ export class AIAgentService {
     email?: string | null;
     detail: string;
     cliInstalled: boolean;
-    installSource: 'installed' | 'npx';
+    installSource: 'managed' | 'installed' | 'npx';
     npxAvailable: boolean;
+    autoInstallSupported?: boolean;
+    installInProgress?: boolean;
+    installStage?: string;
+    installProgress?: number | null;
+    installDownloadedBytes?: number;
+    installTotalBytes?: number;
+    installError?: string | null;
     loginInProgress: boolean;
     loginUrl?: string | null;
     deviceCode?: string | null;
@@ -1305,10 +1314,13 @@ export class AIAgentService {
   public async startCodexLogin(overrideBaseUrl?: string): Promise<{
     started: boolean;
     alreadyInProgress?: boolean;
+    installInProgress?: boolean;
+    installStage?: string;
+    installProgress?: number | null;
     loginInProgress: boolean;
     loginUrl?: string | null;
     deviceCode?: string | null;
-    installSource?: 'installed' | 'npx';
+    installSource?: 'managed' | 'installed' | 'npx';
     message: string;
   }> {
     const url = this.resolveCodexAuthEndpoint('/auth/login', overrideBaseUrl);
@@ -3632,12 +3644,17 @@ Fix EVERY issue listed above NOW using the appropriate \`modeler_*\` tools:
           activeModel,
           { disableCacheControl: true, omitTemperature: this.modelsWithoutTemperature.has(tempCacheKey) }
         );
-        const retryRes = await fetchFn(url, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(retryBody),
-          signal,
-        });
+        const retryRes = await this.fetchWithEndpointProxy(
+          fetchFn,
+          url,
+          {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(retryBody),
+            signal,
+          },
+          signal
+        );
         if (retryRes.ok) {
           return normalizeProtocolResponse(protocol, await retryRes.json(), activeModel);
         }
@@ -3667,12 +3684,17 @@ Fix EVERY issue listed above NOW using the appropriate \`modeler_*\` tools:
           await new Promise((resolve) => setTimeout(resolve, delayMs));
           if (signal?.aborted) break;
           try {
-            const retryRes = await fetchFn(url, {
-              method: 'POST',
-              headers,
-              body: JSON.stringify(body),
-              signal,
-            });
+            const retryRes = await this.fetchWithEndpointProxy(
+              fetchFn,
+              url,
+              {
+                method: 'POST',
+                headers,
+                body: JSON.stringify(body),
+                signal,
+              },
+              signal
+            );
             if (retryRes.ok) {
               return normalizeProtocolResponse(protocol, await retryRes.json(), activeModel);
             }

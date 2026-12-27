@@ -16,26 +16,54 @@
  */
 
 const http = require('http');
+const https = require('https');
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const { spawn, spawnSync } = require('child_process');
 const { handleMcpHttpRequest } = require('./mcp-bridge');
 
+function collectNvmBinDirs(home) {
+  const dirs = [];
+  try {
+    const nvmVersionsDir = path.join(home, '.nvm', 'versions', 'node');
+    if (fs.existsSync(nvmVersionsDir)) {
+      const versions = fs.readdirSync(nvmVersionsDir).sort().reverse();
+      for (const ver of versions) {
+        const binDir = path.join(nvmVersionsDir, ver, 'bin');
+        if (fs.existsSync(binDir)) {
+          dirs.push(binDir);
+        }
+      }
+    }
+  } catch {
+    // ignore nvm scan errors
+  }
+  return dirs;
+}
+
 /**
  * Ensures GUI-launched processes (such as macOS Finder / Electron `.app` bundles)
- * include standard Homebrew, `/usr/local/bin`, and `~/.gemini/bin` CLI directories in PATH.
+ * include standard Homebrew, `/usr/local/bin`, Node version managers, and CLI directories in PATH.
  */
 function ensureExtendedCliPath(baseEnv = process.env) {
   if (process.platform === 'win32') return baseEnv;
   const home = os.homedir();
   const extraDirs = [
+    path.join(home, '.mesheditor', 'bin'),
     path.join(home, '.gemini', 'bin'),
     path.join(home, '.gemini', 'antigravity', 'bin'),
     path.join(home, '.codex', 'bin'),
     path.join(home, '.npm-global', 'bin'),
     path.join(home, '.local', 'bin'),
+    path.join(home, '.volta', 'bin'),
+    path.join(home, '.asdf', 'shims'),
+    path.join(home, '.local', 'share', 'mise', 'shims'),
+    path.join(home, '.nodenv', 'shims'),
+    path.join(home, '.bun', 'bin'),
+    ...collectNvmBinDirs(home),
     '/opt/homebrew/bin',
+    '/opt/homebrew/sbin',
     '/usr/local/bin',
   ];
   const current = String(baseEnv.PATH || '')
@@ -1423,16 +1451,57 @@ function findCachedNpxCodex() {
   return null;
 }
 
+function getManagedCodexBinaryPath(overrideBinDir) {
+  const binDir = overrideBinDir || process.env.MESHEDITOR_BIN_DIR || path.join(os.homedir(), '.mesheditor', 'bin');
+  const binName = process.platform === 'win32' ? 'codex.exe' : 'codex';
+  return path.join(binDir, binName);
+}
+
+/**
+ * Returns the official standalone native OpenAI Codex CLI release asset for the given platform & arch
+ * (Apache-2.0 Rust binary from https://github.com/openai/codex/releases/latest — requires zero Node.js/npm).
+ */
+function getCodexReleaseAssetSpec(platform = process.platform, arch = process.arch) {
+  let assetName = null;
+  let archiveType = 'tar.gz';
+
+  if (platform === 'darwin' && arch === 'arm64') {
+    assetName = 'codex-aarch64-apple-darwin.tar.gz';
+  } else if (platform === 'darwin' && arch === 'x64') {
+    assetName = 'codex-x86_64-apple-darwin.tar.gz';
+  } else if (platform === 'win32' && arch === 'x64') {
+    assetName = 'codex-x86_64-pc-windows-msvc.exe';
+    archiveType = 'binary';
+  } else if (platform === 'win32' && arch === 'arm64') {
+    assetName = 'codex-aarch64-pc-windows-msvc.exe';
+    archiveType = 'binary';
+  } else if (platform === 'linux' && arch === 'x64') {
+    assetName = 'codex-x86_64-unknown-linux-musl.tar.gz';
+  } else if (platform === 'linux' && arch === 'arm64') {
+    assetName = 'codex-aarch64-unknown-linux-musl.tar.gz';
+  }
+
+  if (!assetName) return null;
+  return {
+    assetName,
+    archiveType,
+    downloadUrl: `https://github.com/openai/codex/releases/latest/download/${assetName}`,
+  };
+}
+
 /**
  * Resolves `{ bin, prefixArgs }` for the local OpenAI Codex CLI (`@openai/codex`),
- * checking `CODEX_BIN`, standard install locations, PATH, cached npx installs, and finally `npx --yes @openai/codex@latest`.
+ * checking `CODEX_BIN`, Mesh Editor's managed standalone binary (`~/.mesheditor/bin/codex`),
+ * standard install locations, PATH, cached npx installs, and finally `npx --yes @openai/codex@latest`.
  */
 function resolveCodexCommand() {
   if (cachedCodexCommand) return cachedCodexCommand;
 
   const home = os.homedir();
+  const managedBin = getManagedCodexBinaryPath();
   const candidates = [
     process.env.CODEX_BIN,
+    managedBin,
     '/opt/homebrew/bin/codex',
     '/usr/local/bin/codex',
     path.join(home, '.codex', 'bin', 'codex'),
@@ -1639,6 +1708,13 @@ function extractCodexErrorDetails(err, stdout, stderr, code) {
  */
 async function runCodexChatCompletion(body, authHeader = '', options = {}) {
   const { bin, prefixArgs } = options.commandOverride || resolveCodexCommand();
+  if (bin === 'npx' && !options.execFn && !isBinaryAvailable('npx')) {
+    const err = new Error(
+      'OpenAI Codex runtime is not installed yet. Click "Sign in with ChatGPT" in Settings -> AI to download and set up Codex automatically (no npm or terminal required).'
+    );
+    err.statusCode = 500;
+    throw err;
+  }
   const model = normalizeCodexModel(body?.model);
   const { prompt, tempImageFiles } = buildAgyPromptFromOpenAI(body?.messages || [], body?.tools || [], {
     nativeImageAttachments: true,
@@ -1839,6 +1915,224 @@ async function runCodexChatCompletion(body, authHeader = '', options = {}) {
   }
 }
 
+const activeCodexInstallState = {
+  inProgress: false,
+  stage: 'idle', // 'idle' | 'downloading' | 'extracting' | 'done' | 'error'
+  progress: null,
+  downloadedBytes: 0,
+  totalBytes: 0,
+  error: null,
+  promise: null,
+};
+
+function downloadFileFollowingRedirects(url, destPath, onProgress, maxRedirects = 8) {
+  return new Promise((resolve, reject) => {
+    let redirectsLeft = maxRedirects;
+
+    const requestUrl = (currentUrl) => {
+      const client = currentUrl.startsWith('https:') ? https : http;
+      const req = client.get(
+        currentUrl,
+        {
+          headers: {
+            'User-Agent': 'MeshEditor-CodexBridge/1.0',
+            Accept: 'application/octet-stream, */*',
+          },
+          timeout: 180000,
+        },
+        (res) => {
+          const status = res.statusCode || 0;
+          if ([301, 302, 303, 307, 308].includes(status) && res.headers.location) {
+            res.resume();
+            if (redirectsLeft <= 0) {
+              reject(new Error('Too many redirects while downloading OpenAI Codex runtime.'));
+              return;
+            }
+            redirectsLeft--;
+            const nextUrl = new URL(res.headers.location, currentUrl).toString();
+            requestUrl(nextUrl);
+            return;
+          }
+
+          if (status !== 200) {
+            res.resume();
+            reject(new Error(`Failed to download OpenAI Codex runtime (HTTP ${status}).`));
+            return;
+          }
+
+          const totalBytes = Number(res.headers['content-length'] || 0);
+          let downloadedBytes = 0;
+          const outStream = fs.createWriteStream(destPath);
+
+          res.on('data', (chunk) => {
+            downloadedBytes += chunk.length;
+            if (typeof onProgress === 'function') {
+              const pct = totalBytes > 0 ? Math.min(99, Math.round((downloadedBytes / totalBytes) * 100)) : null;
+              onProgress({ downloadedBytes, totalBytes, progress: pct });
+            }
+          });
+
+          res.on('error', (err) => {
+            outStream.destroy();
+            reject(err);
+          });
+
+          outStream.on('error', (err) => {
+            res.destroy();
+            reject(err);
+          });
+
+          outStream.on('finish', () => {
+            outStream.close(() => {
+              if (typeof onProgress === 'function') {
+                onProgress({ downloadedBytes, totalBytes: totalBytes || downloadedBytes, progress: 100 });
+              }
+              resolve({ downloadedBytes, totalBytes: totalBytes || downloadedBytes });
+            });
+          });
+
+          res.pipe(outStream);
+        }
+      );
+
+      req.on('timeout', () => {
+        req.destroy(new Error('Download of OpenAI Codex runtime timed out.'));
+      });
+      req.on('error', reject);
+    };
+
+    requestUrl(url);
+  });
+}
+
+function moveFileAcrossDevices(srcPath, destPath) {
+  try {
+    fs.renameSync(srcPath, destPath);
+  } catch (err) {
+    if (err && err.code === 'EXDEV') {
+      fs.copyFileSync(srcPath, destPath);
+      fs.unlinkSync(srcPath);
+    } else {
+      throw err;
+    }
+  }
+}
+
+/**
+ * Downloads and installs the official standalone native OpenAI Codex CLI binary into `~/.mesheditor/bin/codex`
+ * (or `codex.exe` on Windows), requiring zero Node.js, npm, or terminal interaction.
+ */
+async function installStandaloneCodexBinary(options = {}) {
+  if (activeCodexInstallState.inProgress && activeCodexInstallState.promise) {
+    return activeCodexInstallState.promise;
+  }
+
+  const spec = options.assetSpecOverride || getCodexReleaseAssetSpec(options.platform, options.arch);
+  if (!spec) {
+    const err = new Error(
+      `Automatic Codex runtime download is not supported for ${options.platform || process.platform}/${options.arch || process.arch}.`
+    );
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const targetBinPath = getManagedCodexBinaryPath(options.binDirOverride);
+  const targetBinDir = path.dirname(targetBinPath);
+  const downloadFn = options.downloadFn || downloadFileFollowingRedirects;
+  const extractFn = options.extractFn;
+
+  activeCodexInstallState.inProgress = true;
+  activeCodexInstallState.stage = 'downloading';
+  activeCodexInstallState.progress = 0;
+  activeCodexInstallState.downloadedBytes = 0;
+  activeCodexInstallState.totalBytes = 0;
+  activeCodexInstallState.error = null;
+
+  const runPromise = (async () => {
+    const tempBase = path.join(os.tmpdir(), `mesheditor_codex_dl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
+    const tempDownloadPath = `${tempBase}_${spec.assetName}`;
+    const tempExtractDir = `${tempBase}_extract`;
+
+    try {
+      fs.mkdirSync(targetBinDir, { recursive: true });
+
+      await downloadFn(spec.downloadUrl, tempDownloadPath, ({ downloadedBytes, totalBytes, progress }) => {
+        activeCodexInstallState.downloadedBytes = downloadedBytes;
+        activeCodexInstallState.totalBytes = totalBytes;
+        activeCodexInstallState.progress = progress;
+      });
+
+      activeCodexInstallState.stage = 'extracting';
+      activeCodexInstallState.progress = 100;
+
+      if (spec.archiveType === 'binary') {
+        moveFileAcrossDevices(tempDownloadPath, targetBinPath);
+      } else {
+        fs.mkdirSync(tempExtractDir, { recursive: true });
+        if (typeof extractFn === 'function') {
+          await extractFn(tempDownloadPath, tempExtractDir);
+        } else {
+          const tarRes = spawnSync('tar', ['-xzf', tempDownloadPath, '-C', tempExtractDir], {
+            encoding: 'utf8',
+            timeout: 120000,
+            env: ensureExtendedCliPath(),
+          });
+          if (tarRes.status !== 0) {
+            throw new Error(
+              `Failed to extract OpenAI Codex archive: ${String(tarRes.stderr || tarRes.stdout || '').trim() || `tar exited with code ${tarRes.status}`}`
+            );
+          }
+        }
+
+        const extractedEntries = fs.readdirSync(tempExtractDir, { withFileTypes: true });
+        const binaryEntry =
+          extractedEntries.find((e) => e.isFile() && e.name === 'codex') ||
+          extractedEntries.find((e) => e.isFile() && /^codex/i.test(e.name)) ||
+          extractedEntries.find((e) => e.isFile());
+        if (!binaryEntry) {
+          throw new Error('Downloaded OpenAI Codex archive did not contain an executable binary.');
+        }
+
+        moveFileAcrossDevices(path.join(tempExtractDir, binaryEntry.name), targetBinPath);
+      }
+
+      if (process.platform !== 'win32') {
+        try {
+          fs.chmodSync(targetBinPath, 0o755);
+        } catch {
+          // ignore chmod error on non-POSIX fs
+        }
+      }
+
+      cachedCodexCommand = { bin: targetBinPath, prefixArgs: [] };
+      activeCodexInstallState.stage = 'done';
+      activeCodexInstallState.inProgress = false;
+      activeCodexInstallState.error = null;
+      return { installed: true, binPath: targetBinPath };
+    } catch (err) {
+      activeCodexInstallState.stage = 'error';
+      activeCodexInstallState.inProgress = false;
+      activeCodexInstallState.error = err?.message || 'Failed to download OpenAI Codex runtime.';
+      throw err;
+    } finally {
+      activeCodexInstallState.promise = null;
+      try {
+        if (fs.existsSync(tempDownloadPath)) fs.unlinkSync(tempDownloadPath);
+      } catch {
+        // ignore cleanup
+      }
+      try {
+        if (fs.existsSync(tempExtractDir)) fs.rmSync(tempExtractDir, { recursive: true, force: true });
+      } catch {
+        // ignore cleanup
+      }
+    }
+  })();
+
+  activeCodexInstallState.promise = runPromise;
+  return runPromise;
+}
+
 const activeCodexLoginState = {
   inProgress: false,
   startedAt: 0,
@@ -1982,14 +2276,25 @@ async function getCodexAuthStatus(options = {}) {
     }
   }
 
+  const releaseSpec = getCodexReleaseAssetSpec();
+  const managedBinPath = getManagedCodexBinaryPath();
+  const isManagedBinary = cliInstalled && path.resolve(cmd.bin) === path.resolve(managedBinPath);
+
   return {
     loggedIn: status.loggedIn,
     method: status.method,
     email: status.email || null,
     detail: status.detail,
     cliInstalled,
-    installSource: cliInstalled ? 'installed' : 'npx',
+    installSource: isManagedBinary ? 'managed' : cliInstalled ? 'installed' : 'npx',
     npxAvailable,
+    autoInstallSupported: Boolean(releaseSpec),
+    installInProgress: activeCodexInstallState.inProgress,
+    installStage: activeCodexInstallState.stage,
+    installProgress: activeCodexInstallState.progress,
+    installDownloadedBytes: activeCodexInstallState.downloadedBytes,
+    installTotalBytes: activeCodexInstallState.totalBytes,
+    installError: activeCodexInstallState.error,
     loginInProgress: activeCodexLoginState.inProgress,
     loginUrl: activeCodexLoginState.inProgress ? activeCodexLoginState.loginUrl : null,
     deviceCode: activeCodexLoginState.inProgress ? activeCodexLoginState.deviceCode : null,
@@ -1998,7 +2303,9 @@ async function getCodexAuthStatus(options = {}) {
 }
 
 /**
- * Starts the official `codex login` OAuth browser flow (using installed `codex` or `npx --yes @openai/codex@latest`).
+ * Starts the official `codex login` OAuth browser flow.
+ * If neither `codex` nor `npx` is installed (e.g. clean Electron Desktop machine without Node.js/npm),
+ * automatically downloads the official standalone native OpenAI Codex binary first and then launches sign-in.
  */
 async function startCodexLogin(options = {}) {
   const cmd = options.commandOverride || resolveCodexCommand();
@@ -2011,11 +2318,55 @@ async function startCodexLogin(options = {}) {
         : true;
 
   if (isNpxFallback && !npxAvailable) {
-    const err = new Error(
-      'OpenAI Codex CLI and npx (Node.js) were not found on this machine. Install Node.js or run `npm install -g @openai/codex` first.'
-    );
-    err.statusCode = 400;
-    throw err;
+    const releaseSpec = options.assetSpecOverride || getCodexReleaseAssetSpec(options.platform, options.arch);
+    if (!releaseSpec) {
+      const err = new Error(
+        'OpenAI Codex CLI and npx (Node.js) were not found, and automatic binary download is unavailable for this platform.'
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+
+    if (activeCodexInstallState.inProgress) {
+      return {
+        started: true,
+        alreadyInProgress: true,
+        installInProgress: true,
+        installStage: activeCodexInstallState.stage,
+        installProgress: activeCodexInstallState.progress,
+        loginInProgress: false,
+        installSource: 'managed',
+        message: 'Downloading official OpenAI Codex runtime... Sign-in will open automatically when ready.',
+      };
+    }
+
+    activeCodexLoginState.error = null;
+    const installFn = options.installFn || installStandaloneCodexBinary;
+    installFn(options)
+      .then((installRes) => {
+        const installedCmd = installRes?.binPath
+          ? { bin: installRes.binPath, prefixArgs: [] }
+          : resolveCodexCommand();
+        return startCodexLogin({
+          ...options,
+          commandOverride: installedCmd,
+          npxAvailableOverride: true,
+        });
+      })
+      .catch((err) => {
+        activeCodexLoginState.error = err?.message || 'Failed to install OpenAI Codex runtime.';
+      });
+
+    return {
+      started: true,
+      installInProgress: true,
+      installStage: activeCodexInstallState.stage,
+      installProgress: activeCodexInstallState.progress,
+      loginInProgress: false,
+      installSource: 'managed',
+      message:
+        'Downloading official OpenAI Codex runtime (one-time setup, no npm required)... ChatGPT sign-in will open automatically.',
+    };
   }
 
   if (activeCodexLoginState.inProgress) {
@@ -2926,6 +3277,9 @@ module.exports = {
   getCodexAuthStatus,
   startCodexLogin,
   runCodexLogout,
+  getManagedCodexBinaryPath,
+  getCodexReleaseAssetSpec,
+  installStandaloneCodexBinary,
   applyLocalBridgeCorsHeaders,
   ensureExtendedCliPath,
   setupLocalAIBridgeRoutes,

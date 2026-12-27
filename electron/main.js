@@ -464,6 +464,17 @@ function createWindow(filePathsToOpen = null) {
     win.show();
   });
 
+  // Open external links (e.g. ChatGPT/Codex OAuth sign-in, docs, GitHub) in the user's system browser
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) {
+      shell.openExternal(url).catch((err) => {
+        console.warn('[Electron] Could not open external URL:', url, err?.message || err);
+      });
+      return { action: 'deny' };
+    }
+    return { action: 'allow' };
+  });
+
   const devUrl = process.env.MESHEDITOR_DEV_URL || (process.argv.includes('--dev') ? 'http://localhost:8080' : null);
   if (devUrl) {
     win.loadURL(devUrl);
