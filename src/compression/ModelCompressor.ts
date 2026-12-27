@@ -3,11 +3,15 @@ import {
   FilesInputStore,
   FloatArray,
   IndicesArray,
+  Material,
   Mesh,
+  MultiMaterial,
   Nullable,
+  PBRMaterial,
   QuadraticErrorSimplification,
   Scene,
   SceneLoader,
+  StandardMaterial,
   SubMesh,
   Vector3,
   VertexBuffer,
@@ -165,9 +169,282 @@ export class ModelCompressor {
   }
 
   /**
+   * Detects whether a mesh's local triangle winding is right-handed (as with glTF/GLB imports
+   * in a left-handed Babylon scene) so VertexData.ComputeNormals preserves outward-facing normals
+   * and never inverts specular/PBR shading.
+   */
+  public static detectRightHandedWinding(
+    mesh: Mesh,
+    positions?: Nullable<FloatArray>,
+    indices?: Nullable<IndicesArray>,
+    normals?: Nullable<FloatArray>
+  ): boolean {
+    const pos = positions ?? mesh.getVerticesData(VertexBuffer.PositionKind);
+    const idx = indices ?? mesh.getIndices();
+    const norm = normals ?? mesh.getVerticesData(VertexBuffer.NormalKind);
+
+    if (pos && idx && norm && idx.length >= 3 && norm.length >= pos.length) {
+      let dotSum = 0;
+      let validTris = 0;
+      const totalTris = Math.floor(idx.length / 3);
+      const step = Math.max(1, Math.floor(totalTris / 2048));
+
+      for (let t = 0; t < totalTris; t += step) {
+        const v0 = idx[t * 3] * 3;
+        const v1 = idx[t * 3 + 1] * 3;
+        const v2 = idx[t * 3 + 2] * 3;
+        if (
+          v0 < 0 ||
+          v1 < 0 ||
+          v2 < 0 ||
+          v0 + 2 >= pos.length ||
+          v1 + 2 >= pos.length ||
+          v2 + 2 >= pos.length ||
+          v0 + 2 >= norm.length ||
+          v1 + 2 >= norm.length ||
+          v2 + 2 >= norm.length
+        ) {
+          continue;
+        }
+
+        // Matches Babylon VertexData.ComputeNormals with faceNormalSign = +1 (left-handed):
+        // p1p2 = p0 - p1, p3p2 = p2 - p1, faceNormal = cross(p1p2, p3p2)
+        const p1p2x = pos[v0] - pos[v1];
+        const p1p2y = pos[v0 + 1] - pos[v1 + 1];
+        const p1p2z = pos[v0 + 2] - pos[v1 + 2];
+        const p3p2x = pos[v2] - pos[v1];
+        const p3p2y = pos[v2 + 1] - pos[v1 + 1];
+        const p3p2z = pos[v2 + 2] - pos[v1 + 2];
+
+        const fnx = p1p2y * p3p2z - p1p2z * p3p2y;
+        const fny = p1p2z * p3p2x - p1p2x * p3p2z;
+        const fnz = p1p2x * p3p2y - p1p2y * p3p2x;
+        const fnLen = Math.hypot(fnx, fny, fnz);
+        if (fnLen < 1e-10) continue;
+
+        const anx = norm[v0] + norm[v1] + norm[v2];
+        const any = norm[v0 + 1] + norm[v1 + 1] + norm[v2 + 1];
+        const anz = norm[v0 + 2] + norm[v1 + 2] + norm[v2 + 2];
+        const anLen = Math.hypot(anx, any, anz);
+        if (anLen < 1e-8) continue;
+
+        dotSum += (fnx * anx + fny * any + fnz * anz) / (fnLen * anLen);
+        validTris++;
+      }
+
+      if (validTris > 0 && Math.abs(dotSum) > 1e-3) {
+        return dotSum < 0;
+      }
+    }
+
+    const scene = mesh.getScene();
+    const sceneRH = !!scene?.useRightHandedSystem;
+    if (
+      mesh.overrideMaterialSideOrientation !== null &&
+      mesh.overrideMaterialSideOrientation !== undefined
+    ) {
+      if (!sceneRH && mesh.overrideMaterialSideOrientation === Material.ClockWiseSideOrientation) {
+        return true;
+      }
+      if (
+        sceneRH &&
+        mesh.overrideMaterialSideOrientation === Material.CounterClockWiseSideOrientation
+      ) {
+        return false;
+      }
+    }
+
+    try {
+      mesh.computeWorldMatrix(true);
+      if (mesh.getWorldMatrix().determinant() < 0) {
+        return !sceneRH;
+      }
+    } catch {
+      // Ignore matrix computation errors on detached meshes
+    }
+
+    return sceneRH;
+  }
+
+  /**
+   * Returns true if the mesh's material (or any sub-material) uses a normal/bump map
+   * or anisotropic specular workflow that benefits from vertex tangents.
+   */
+  public static meshUsesNormalMap(mesh: Mesh): boolean {
+    const checkMat = (mat: Nullable<Material>): boolean => {
+      if (!mat) return false;
+      if (mat instanceof MultiMaterial) {
+        return mat.subMaterials.some((sub) => checkMat(sub));
+      }
+      if (mat instanceof PBRMaterial) {
+        return Boolean(mat.bumpTexture || mat.clearCoat?.bumpTexture || mat.anisotropy?.isEnabled);
+      }
+      if (mat instanceof StandardMaterial) {
+        return Boolean(mat.bumpTexture);
+      }
+      return false;
+    };
+    return checkMat(mesh.material);
+  }
+
+  /**
+   * Computes per-vertex 4D tangents (tx, ty, tz, handedness w) using Lengyel's method,
+   * compatible with glTF 2.0 and Babylon.js PBR normal mapping.
+   */
+  public static computeTangents(
+    positions: FloatArray,
+    normals: FloatArray,
+    uvs: FloatArray,
+    indices: IndicesArray
+  ): Float32Array | null {
+    const vertCount = Math.floor(positions.length / 3);
+    if (
+      vertCount === 0 ||
+      normals.length < vertCount * 3 ||
+      uvs.length < vertCount * 2 ||
+      indices.length < 3
+    ) {
+      return null;
+    }
+
+    const tan1 = new Float32Array(vertCount * 3);
+    const tan2 = new Float32Array(vertCount * 3);
+
+    const triCount = Math.floor(indices.length / 3);
+    for (let t = 0; t < triCount; t++) {
+      const i0 = indices[t * 3];
+      const i1 = indices[t * 3 + 1];
+      const i2 = indices[t * 3 + 2];
+      if (i0 >= vertCount || i1 >= vertCount || i2 >= vertCount || i0 < 0 || i1 < 0 || i2 < 0) {
+        continue;
+      }
+
+      const x1 = positions[i1 * 3] - positions[i0 * 3];
+      const y1 = positions[i1 * 3 + 1] - positions[i0 * 3 + 1];
+      const z1 = positions[i1 * 3 + 2] - positions[i0 * 3 + 2];
+
+      const x2 = positions[i2 * 3] - positions[i0 * 3];
+      const y2 = positions[i2 * 3 + 1] - positions[i0 * 3 + 1];
+      const z2 = positions[i2 * 3 + 2] - positions[i0 * 3 + 2];
+
+      const s1 = uvs[i1 * 2] - uvs[i0 * 2];
+      const t1 = uvs[i1 * 2 + 1] - uvs[i0 * 2 + 1];
+      const s2 = uvs[i2 * 2] - uvs[i0 * 2];
+      const t2 = uvs[i2 * 2 + 1] - uvs[i0 * 2 + 1];
+
+      const denom = s1 * t2 - s2 * t1;
+      if (Math.abs(denom) < 1e-10) continue;
+
+      const r = 1.0 / denom;
+      const sdirX = (t2 * x1 - t1 * x2) * r;
+      const sdirY = (t2 * y1 - t1 * y2) * r;
+      const sdirZ = (t2 * z1 - t1 * z2) * r;
+
+      const tdirX = (s1 * x2 - s2 * x1) * r;
+      const tdirY = (s1 * y2 - s2 * y1) * r;
+      const tdirZ = (s1 * z2 - s2 * z1) * r;
+
+      tan1[i0 * 3] += sdirX;
+      tan1[i0 * 3 + 1] += sdirY;
+      tan1[i0 * 3 + 2] += sdirZ;
+      tan1[i1 * 3] += sdirX;
+      tan1[i1 * 3 + 1] += sdirY;
+      tan1[i1 * 3 + 2] += sdirZ;
+      tan1[i2 * 3] += sdirX;
+      tan1[i2 * 3 + 1] += sdirY;
+      tan1[i2 * 3 + 2] += sdirZ;
+
+      tan2[i0 * 3] += tdirX;
+      tan2[i0 * 3 + 1] += tdirY;
+      tan2[i0 * 3 + 2] += tdirZ;
+      tan2[i1 * 3] += tdirX;
+      tan2[i1 * 3 + 1] += tdirY;
+      tan2[i1 * 3 + 2] += tdirZ;
+      tan2[i2 * 3] += tdirX;
+      tan2[i2 * 3 + 1] += tdirY;
+      tan2[i2 * 3 + 2] += tdirZ;
+    }
+
+    const tangents = new Float32Array(vertCount * 4);
+    for (let i = 0; i < vertCount; i++) {
+      const nx = normals[i * 3];
+      const ny = normals[i * 3 + 1];
+      const nz = normals[i * 3 + 2];
+
+      const tx = tan1[i * 3];
+      const ty = tan1[i * 3 + 1];
+      const tz = tan1[i * 3 + 2];
+
+      // Gram-Schmidt orthogonalize
+      const ndott = nx * tx + ny * ty + nz * tz;
+      let ox = tx - nx * ndott;
+      let oy = ty - ny * ndott;
+      let oz = tz - nz * ndott;
+      let len = Math.hypot(ox, oy, oz);
+
+      if (len < 1e-8) {
+        // Fallback orthogonal vector if UV island was degenerate at this vertex
+        const rx = Math.abs(nx) < 0.9 ? 1 : 0;
+        const ry = Math.abs(nx) < 0.9 ? 0 : 1;
+        const rz = 0;
+        ox = ny * rz - nz * ry;
+        oy = nz * rx - nx * rz;
+        oz = nx * ry - ny * rx;
+        len = Math.hypot(ox, oy, oz);
+        if (len < 1e-8) {
+          ox = 1;
+          oy = 0;
+          oz = 0;
+          len = 1;
+        }
+      }
+
+      ox /= len;
+      oy /= len;
+      oz /= len;
+
+      // Handedness: w = (dot(cross(n, t), t2) < 0) ? -1 : 1
+      const cx = ny * tz - nz * ty;
+      const cy = nz * tx - nx * tz;
+      const cz = nx * ty - ny * tx;
+      const w = cx * tan2[i * 3] + cy * tan2[i * 3 + 1] + cz * tan2[i * 3 + 2] < 0 ? -1.0 : 1.0;
+
+      tangents[i * 4] = ox;
+      tangents[i * 4 + 1] = oy;
+      tangents[i * 4 + 2] = oz;
+      tangents[i * 4 + 3] = w;
+    }
+
+    return tangents;
+  }
+
+  /**
+   * Recomputes and attaches vertex tangents on a mesh if it previously had tangents
+   * or uses a normal/bump map with valid UV coordinates.
+   */
+  public static recomputeMeshTangentsIfNeeded(mesh: Mesh, hadTangents: boolean): void {
+    if (!hadTangents && !this.meshUsesNormalMap(mesh)) return;
+    const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
+    const normals = mesh.getVerticesData(VertexBuffer.NormalKind);
+    const uvs = mesh.getVerticesData(VertexBuffer.UVKind);
+    const indices = mesh.getIndices();
+    if (!positions || !normals || !uvs || !indices || indices.length < 3) return;
+
+    const tangents = this.computeTangents(positions, normals, uvs, indices);
+    if (tangents) {
+      mesh.setVerticesData(
+        VertexBuffer.TangentKind,
+        tangents,
+        mesh.isVertexBufferUpdatable(VertexBuffer.PositionKind)
+      );
+    }
+  }
+
+  /**
    * Cleans a single mesh by deduplicating coincident vertices, culling zero-area/degenerate
    * triangles, and purging unreferenced buffer elements.
-   * Preserves 100% of valid polygons when simplifyMesh is disabled.
+   * Preserves 100% of valid polygons, tangents, normals, and MultiMaterial subMeshes
+   * when simplifyMesh is disabled.
    */
   public static cleanAndDeduplicateMesh(
     mesh: Mesh,
@@ -179,8 +456,8 @@ export class ModelCompressor {
       meshName: mesh.name,
       originalVertices: mesh.getTotalVertices(),
       optimizedVertices: mesh.getTotalVertices(),
-      originalFaces: mesh.getTotalIndices() > 0 ? mesh.getTotalIndices() / 3 : 0,
-      optimizedFaces: mesh.getTotalIndices() > 0 ? mesh.getTotalIndices() / 3 : 0,
+      originalFaces: mesh.getTotalIndices() > 0 ? Math.floor(mesh.getTotalIndices() / 3) : 0,
+      optimizedFaces: mesh.getTotalIndices() > 0 ? Math.floor(mesh.getTotalIndices() / 3) : 0,
       duplicateVerticesRemoved: 0,
       degenerateFacesRemoved: 0,
       unusedVerticesRemoved: 0,
@@ -202,6 +479,7 @@ export class ModelCompressor {
     }
 
     const normals = vertexData.normals;
+    const tangents = vertexData.tangents;
     const uvs = vertexData.uvs;
     const uvs2 = vertexData.uvs2;
     const colors = vertexData.colors;
@@ -209,6 +487,17 @@ export class ModelCompressor {
     const matrixWeights = vertexData.matricesWeights;
     const matrixIndicesExtra = vertexData.matricesIndicesExtra;
     const matrixWeightsExtra = vertexData.matricesWeightsExtra;
+
+    const useRightHandedSystem = this.detectRightHandedWinding(mesh, positions, rawIndices, normals);
+    const preMaterial = mesh.material;
+    const hasMultiSubMesh = !!(mesh.subMeshes && mesh.subMeshes.length > 1);
+    const subMeshesCopy = hasMultiSubMesh
+      ? mesh.subMeshes.map((sm) => ({
+          materialIndex: sm.materialIndex,
+          indexStart: sm.indexStart,
+          indexCount: sm.indexCount,
+        }))
+      : [{ materialIndex: 0, indexStart: 0, indexCount: rawIndices.length }];
 
     const tolerance = opts.weldTolerance || 1e-5;
     const factor = 1 / tolerance;
@@ -218,6 +507,7 @@ export class ModelCompressor {
     const indexRemap = new Int32Array(numVertices);
     const canonicalPositions: number[] = [];
     const canonicalNormals: number[] = [];
+    const canonicalTangents: number[] = [];
     const canonicalUVs: number[] = [];
     const canonicalUV2s: number[] = [];
     const canonicalColors: number[] = [];
@@ -242,6 +532,18 @@ export class ModelCompressor {
           const ny = Math.round(normals[i * 3 + 1] * 100);
           const nz = Math.round(normals[i * 3 + 2] * 100);
           key += `|n:${nx},${ny},${nz}`;
+        }
+
+        if (tangents && tangents.length >= (i + 1) * 4) {
+          const tw = tangents[i * 4 + 3] < 0 ? -1 : 1;
+          if (opts.preserveHardEdges) {
+            const tx = Math.round(tangents[i * 4] * 100);
+            const ty = Math.round(tangents[i * 4 + 1] * 100);
+            const tz = Math.round(tangents[i * 4 + 2] * 100);
+            key += `|t:${tx},${ty},${tz},${tw}`;
+          } else {
+            key += `|tw:${tw}`;
+          }
         }
 
         if (opts.checkUVs && uvs && uvs.length >= (i + 1) * 2) {
@@ -271,6 +573,14 @@ export class ModelCompressor {
 
         if (normals && normals.length >= (i + 1) * 3) {
           canonicalNormals.push(normals[i * 3], normals[i * 3 + 1], normals[i * 3 + 2]);
+        }
+        if (tangents && tangents.length >= (i + 1) * 4) {
+          canonicalTangents.push(
+            tangents[i * 4],
+            tangents[i * 4 + 1],
+            tangents[i * 4 + 2],
+            tangents[i * 4 + 3]
+          );
         }
         if (uvs && uvs.length >= (i + 1) * 2) {
           canonicalUVs.push(uvs[i * 2], uvs[i * 2 + 1]);
@@ -321,57 +631,76 @@ export class ModelCompressor {
       }
     }
 
-    // 2. Filter triangles & cull degenerate (zero-area or collapsed line/point) faces
+    // 2. Filter triangles per subMesh & cull degenerate (zero-area or collapsed line/point) faces
     const filteredIndices: number[] = [];
     const referencedCanonical = new Uint8Array(nextCanonicalIndex);
+    const compactedSubMeshes: Array<{
+      materialIndex: number;
+      indexStart: number;
+      indexCount: number;
+    }> = [];
 
-    for (let f = 0; f < rawIndices.length; f += 3) {
-      const a = indexRemap[rawIndices[f]];
-      const b = indexRemap[rawIndices[f + 1]];
-      const c = indexRemap[rawIndices[f + 2]];
+    for (const sm of subMeshesCopy) {
+      const smNewStart = filteredIndices.length;
+      const smEnd = Math.min(rawIndices.length, sm.indexStart + sm.indexCount);
 
-      if (opts.removeDegenerateFaces) {
-        if (a === b || b === c || a === c) {
-          result.degenerateFacesRemoved++;
-          continue;
+      for (let f = sm.indexStart; f + 2 < smEnd; f += 3) {
+        const a = indexRemap[rawIndices[f]];
+        const b = indexRemap[rawIndices[f + 1]];
+        const c = indexRemap[rawIndices[f + 2]];
+
+        if (opts.removeDegenerateFaces) {
+          if (a === b || b === c || a === c) {
+            result.degenerateFacesRemoved++;
+            continue;
+          }
+
+          // Check for zero-area face
+          const ax = canonicalPositions[a * 3];
+          const ay = canonicalPositions[a * 3 + 1];
+          const az = canonicalPositions[a * 3 + 2];
+
+          const bx = canonicalPositions[b * 3];
+          const by = canonicalPositions[b * 3 + 1];
+          const bz = canonicalPositions[b * 3 + 2];
+
+          const cx = canonicalPositions[c * 3];
+          const cy = canonicalPositions[c * 3 + 1];
+          const cz = canonicalPositions[c * 3 + 2];
+
+          const abx = bx - ax;
+          const aby = by - ay;
+          const abz = bz - az;
+
+          const acx = cx - ax;
+          const acy = cy - ay;
+          const acz = cz - az;
+
+          const crossX = aby * acz - abz * acy;
+          const crossY = abz * acx - abx * acz;
+          const crossZ = abx * acy - aby * acx;
+
+          const areaSq = crossX * crossX + crossY * crossY + crossZ * crossZ;
+          if (areaSq < 1e-14) {
+            result.degenerateFacesRemoved++;
+            continue;
+          }
         }
 
-        // Check for zero-area face
-        const ax = canonicalPositions[a * 3];
-        const ay = canonicalPositions[a * 3 + 1];
-        const az = canonicalPositions[a * 3 + 2];
-
-        const bx = canonicalPositions[b * 3];
-        const by = canonicalPositions[b * 3 + 1];
-        const bz = canonicalPositions[b * 3 + 2];
-
-        const cx = canonicalPositions[c * 3];
-        const cy = canonicalPositions[c * 3 + 1];
-        const cz = canonicalPositions[c * 3 + 2];
-
-        const abx = bx - ax;
-        const aby = by - ay;
-        const abz = bz - az;
-
-        const acx = cx - ax;
-        const acy = cy - ay;
-        const acz = cz - az;
-
-        const crossX = aby * acz - abz * acy;
-        const crossY = abz * acx - abx * acz;
-        const crossZ = abx * acy - aby * acx;
-
-        const areaSq = crossX * crossX + crossY * crossY + crossZ * crossZ;
-        if (areaSq < 1e-14) {
-          result.degenerateFacesRemoved++;
-          continue;
-        }
+        filteredIndices.push(a, b, c);
+        referencedCanonical[a] = 1;
+        referencedCanonical[b] = 1;
+        referencedCanonical[c] = 1;
       }
 
-      filteredIndices.push(a, b, c);
-      referencedCanonical[a] = 1;
-      referencedCanonical[b] = 1;
-      referencedCanonical[c] = 1;
+      const smNewCount = filteredIndices.length - smNewStart;
+      if (smNewCount > 0) {
+        compactedSubMeshes.push({
+          materialIndex: sm.materialIndex,
+          indexStart: smNewStart,
+          indexCount: smNewCount,
+        });
+      }
     }
 
     // 3. Compact buffers by removing unreferenced / orphan vertices
@@ -380,6 +709,7 @@ export class ModelCompressor {
 
     const finalPositions: number[] = [];
     const finalNormals: number[] = [];
+    const finalTangents: number[] = [];
     const finalUVs: number[] = [];
     const finalUV2s: number[] = [];
     const finalColors: number[] = [];
@@ -408,6 +738,14 @@ export class ModelCompressor {
           canonicalNormals[c * 3],
           canonicalNormals[c * 3 + 1],
           canonicalNormals[c * 3 + 2]
+        );
+      }
+      if (canonicalTangents.length >= (c + 1) * 4) {
+        finalTangents.push(
+          canonicalTangents[c * 4],
+          canonicalTangents[c * 4 + 1],
+          canonicalTangents[c * 4 + 2],
+          canonicalTangents[c * 4 + 3]
         );
       }
       if (canonicalUVs.length >= (c + 1) * 2) {
@@ -475,10 +813,15 @@ export class ModelCompressor {
       cleanedVd.normals = finalNormals;
     } else if (finalIndices.length > 0) {
       const computedNormals: number[] = [];
-      VertexData.ComputeNormals(finalPositions, finalIndices, computedNormals);
+      VertexData.ComputeNormals(finalPositions, finalIndices, computedNormals, {
+        useRightHandedSystem,
+      });
       cleanedVd.normals = computedNormals;
     }
 
+    if (finalTangents.length === (finalPositions.length / 3) * 4) {
+      cleanedVd.tangents = finalTangents;
+    }
     if (finalUVs.length === (finalPositions.length / 3) * 2) {
       cleanedVd.uvs = finalUVs;
     }
@@ -503,9 +846,19 @@ export class ModelCompressor {
 
     const isUpdatable = mesh.isVertexBufferUpdatable(VertexBuffer.PositionKind);
     cleanedVd.applyToMesh(mesh, isUpdatable);
+    mesh.material = preMaterial;
+
+    if (hasMultiSubMesh && compactedSubMeshes.length > 0) {
+      mesh.subMeshes = [];
+      for (const sm of compactedSubMeshes) {
+        new SubMesh(sm.materialIndex, 0, finalVertexCount, sm.indexStart, sm.indexCount, mesh);
+      }
+    }
+
+    mesh.refreshBoundingInfo();
 
     result.optimizedVertices = finalVertexCount;
-    result.optimizedFaces = finalIndices.length / 3;
+    result.optimizedFaces = Math.floor(finalIndices.length / 3);
     result.duplicateVerticesRemoved = Math.max(0, numVertices - nextCanonicalIndex);
 
     return result;
@@ -529,7 +882,8 @@ export class ModelCompressor {
             if (simplifiedMesh && !simplifiedMesh.isDisposed()) {
               const vd = VertexData.ExtractFromMesh(simplifiedMesh);
               vd.applyToMesh(mesh, mesh.isVertexBufferUpdatable(VertexBuffer.PositionKind));
-              simplifiedMesh.dispose();
+              simplifiedMesh.material = null;
+              simplifiedMesh.dispose(true, false);
             }
             resolve();
           }
@@ -641,6 +995,8 @@ export class ModelCompressor {
     const uvs = mesh.getVerticesData(VertexBuffer.UVKind);
     const uvs2 = mesh.getVerticesData(VertexBuffer.UV2Kind);
     const colors = mesh.getVerticesData(VertexBuffer.ColorKind);
+    const useRightHandedSystem = this.detectRightHandedWinding(mesh, positions, indices, normals);
+    const hadTangents = !!(mesh.getVerticesData(VertexBuffer.TangentKind)?.length);
 
     const hasMultiSubMesh = !!(mesh.subMeshes && mesh.subMeshes.length > 1);
     const subMeshesCopy = hasMultiSubMesh
@@ -740,18 +1096,28 @@ export class ModelCompressor {
 
     // Fast path for single-island, single-submesh meshes
     if (islands.length <= 1 && !hasMultiSubMesh) {
+      const preMat = mesh.material;
       await this.simplifyIslandSafely(mesh, targetRatio);
+      // Purge orphan vertices and degenerate faces left behind by QEM reconstruction
+      this.cleanAndDeduplicateMesh(mesh, {
+        weldVertices: false,
+        removeDegenerateFaces: true,
+        removeUnusedVertices: true,
+      });
+      mesh.material = preMat;
       const postPos = mesh.getVerticesData(VertexBuffer.PositionKind);
       const postIdx = mesh.getIndices();
       if (postPos && postIdx && postIdx.length > 0) {
         const computedNormals: number[] = [];
-        VertexData.ComputeNormals(postPos, postIdx, computedNormals);
+        VertexData.ComputeNormals(postPos, postIdx, computedNormals, { useRightHandedSystem });
         mesh.setVerticesData(
           VertexBuffer.NormalKind,
           computedNormals,
           mesh.isVertexBufferUpdatable(VertexBuffer.NormalKind)
         );
       }
+      this.recomputeMeshTangentsIfNeeded(mesh, hadTangents);
+      mesh.refreshBoundingInfo();
       return;
     }
 
@@ -862,11 +1228,17 @@ export class ModelCompressor {
         partVD.applyToMesh(part, true);
 
         await this.simplifyIslandSafely(part, adjustedRatio);
+        // Purge orphan vertices and degenerate faces emitted by QEM reconstruction
+        this.cleanAndDeduplicateMesh(part, {
+          weldVertices: false,
+          removeDegenerateFaces: true,
+          removeUnusedVertices: true,
+        });
 
         const outPos = part.getVerticesData(VertexBuffer.PositionKind) || partPos;
         const outIdx = part.getIndices() || partIdx;
         const outNorm: number[] = [];
-        VertexData.ComputeNormals(outPos, outIdx, outNorm);
+        VertexData.ComputeNormals(outPos, outIdx, outNorm, { useRightHandedSystem });
 
         processedBySubMesh[isl.subMeshIndex].push({
           subMeshIndex: isl.subMeshIndex,
@@ -921,7 +1293,7 @@ export class ModelCompressor {
             for (let i = 0; i < isl.normals.length; i++) finalNormals.push(isl.normals[i]);
           } else {
             const compNorm: number[] = [];
-            VertexData.ComputeNormals(isl.positions, isl.indices, compNorm);
+            VertexData.ComputeNormals(isl.positions, isl.indices, compNorm, { useRightHandedSystem });
             for (let i = 0; i < compNorm.length; i++) finalNormals.push(compNorm[i]);
           }
         }
@@ -987,6 +1359,7 @@ export class ModelCompressor {
         );
       }
     }
+    this.recomputeMeshTangentsIfNeeded(mesh, hadTangents);
     mesh.refreshBoundingInfo();
   }
 
@@ -1063,7 +1436,7 @@ export class ModelCompressor {
 
     for (const m of meshes) {
       stats.originalVertices += m.getTotalVertices();
-      stats.originalFaces += m.getTotalIndices() > 0 ? m.getTotalIndices() / 3 : 0;
+      stats.originalFaces += m.getTotalIndices() > 0 ? Math.floor(m.getTotalIndices() / 3) : 0;
     }
 
     for (const mesh of meshes) {
@@ -1083,7 +1456,7 @@ export class ModelCompressor {
       }
 
       stats.compressedVertices += mesh.getTotalVertices();
-      stats.compressedFaces += mesh.getTotalIndices() > 0 ? mesh.getTotalIndices() / 3 : 0;
+      stats.compressedFaces += mesh.getTotalIndices() > 0 ? Math.floor(mesh.getTotalIndices() / 3) : 0;
     }
 
     stats.compressedSizeBytes = this.calculateMeshesBufferBytes(meshes);

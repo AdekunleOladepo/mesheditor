@@ -141,7 +141,7 @@ describe('Scene Hierarchy Tree, Selection-Aware Operations & Loose Parts Separat
       expect(service.getNodeLogicalParent(parts[1])).toBe(parent);
     });
 
-    it('executes mergeSelectedMeshes when a parent node containing child meshes is selected in the hierarchy', () => {
+    it('executes mergeSelectedMeshes when a parent node containing child meshes is selected in the hierarchy', async () => {
       const parentGroup = new TransformNode('ParentGroup', service.scene);
       (parentGroup as any).metadata = { isEditorGroup: true };
       service.groups.push(parentGroup);
@@ -162,9 +162,32 @@ describe('Scene Hierarchy Tree, Selection-Aware Operations & Loose Parts Separat
       const merged = service.mergeSelectedMeshes();
       expect(merged).not.toBeNull();
       expect(merged?.parent).toBe(parentGroup);
+      expect(parentGroup.isEnabled()).toBe(true);
+      expect(merged?.isEnabled(true)).toBe(true);
+      expect(service.shouldExportNode(merged!)).toBe(true);
       expect(service.importedMeshes).toContain(merged);
       expect(service.importedMeshes).not.toContain(m1);
       expect(service.importedMeshes).not.toContain(m2);
+
+      // Merged mesh under the selected parent group must be serialized in .babylon exports
+      let exportedBlob: Blob | null = null;
+      service.events.onExportModel = async (blob, _filename, format) => {
+        if (format === 'babylon') exportedBlob = blob;
+        return true;
+      };
+      await service.exportCurrentModel({ format: 'babylon', filename: 'merged_parent_group' });
+      expect(exportedBlob).not.toBeNull();
+      const parsed = JSON.parse(await (exportedBlob as unknown as Blob).text());
+      expect(parsed.meshes.map((m: any) => m.name)).toContain(merged!.name);
+
+      // Undo and Redo must keep parentGroup and merged enabled appropriately
+      service.undo();
+      expect(parentGroup.isEnabled()).toBe(true);
+      expect(m1.isEnabled(true)).toBe(true);
+      expect(m2.isEnabled(true)).toBe(true);
+      service.redo();
+      expect(parentGroup.isEnabled()).toBe(true);
+      expect(merged?.isEnabled(true)).toBe(true);
     });
   });
 

@@ -31,6 +31,7 @@ import {
   Scene,
   SceneLoader,
   SceneSerializer,
+  Skeleton,
   StandardMaterial,
   SubMesh,
   Texture,
@@ -746,6 +747,7 @@ export class MeshEditorService {
     this.gridMaterial.minorUnitVisibility = 0.45;
     this.gridMaterial.gridRatio = 1;
     this.gridMaterial.backFaceCulling = false;
+    this.gridMaterial.doNotSerialize = true;
 
     this.gridMesh = MeshBuilder.CreateGround(
       'editor_ground_grid',
@@ -3756,7 +3758,17 @@ export class MeshEditorService {
       if (idx !== -1) this.importedMeshes.splice(idx, 1);
     }
 
-    for (const g of affectedParentNodes) {
+    // Never disable targetParent or any of its ancestors, otherwise `merged` inherits
+    // isEnabled(true) === false and disappears from the scene and all exports.
+    const mergedAncestors = new Set<any>();
+    let ancestor: any = targetParent;
+    while (ancestor) {
+      mergedAncestors.add(ancestor);
+      ancestor = ancestor.parent;
+    }
+    const parentsToDisable = affectedParentNodes.filter((g) => !mergedAncestors.has(g));
+
+    for (const g of parentsToDisable) {
       g.setEnabled(false);
       const idx = this.groups.indexOf(g);
       if (idx !== -1) this.groups.splice(idx, 1);
@@ -3774,7 +3786,7 @@ export class MeshEditorService {
           if (!this.importedMeshes.includes(m)) this.importedMeshes.push(m);
           m.setEnabled(true);
         }
-        for (const g of affectedParentNodes) {
+        for (const g of parentsToDisable) {
           g.setEnabled(true);
           if (this.isGroupNode(g) && !this.groups.includes(g)) this.groups.push(g);
         }
@@ -3787,7 +3799,7 @@ export class MeshEditorService {
           if (idx !== -1) this.importedMeshes.splice(idx, 1);
           m.setEnabled(false);
         }
-        for (const g of affectedParentNodes) {
+        for (const g of parentsToDisable) {
           g.setEnabled(false);
           const idx = this.groups.indexOf(g);
           if (idx !== -1) this.groups.splice(idx, 1);
@@ -10574,6 +10586,72 @@ export class MeshEditorService {
     this.events.onToast?.(`Selected tile for Voxel Painter`, 'info');
   }
 
+  /**
+   * Returns true if the texture is bound to a non-color PBR/material data slot
+   * (normal/bump, metallic/roughness/ORM, AO, specular, clearcoat, anisotropy, etc.)
+   * where lossy YUV 4:2:0 WebP compression would distort gloss, roughness, or normals.
+   */
+  public isPBRDataTexture(texture: Texture): boolean {
+    for (const mat of this.scene.materials) {
+      if (mat instanceof PBRMaterial) {
+        if (
+          mat.bumpTexture === texture ||
+          mat.metallicTexture === texture ||
+          mat.microSurfaceTexture === texture ||
+          mat.reflectivityTexture === texture ||
+          mat.ambientTexture === texture ||
+          mat.metallicReflectanceTexture === texture ||
+          mat.reflectanceTexture === texture ||
+          mat.clearCoat?.bumpTexture === texture ||
+          mat.clearCoat?.texture === texture ||
+          mat.clearCoat?.textureRoughness === texture ||
+          mat.sheen?.textureRoughness === texture ||
+          mat.subSurface?.thicknessTexture === texture ||
+          mat.anisotropy?.texture === texture ||
+          mat.iridescence?.thicknessTexture === texture
+        ) {
+          return true;
+        }
+      } else if (mat instanceof StandardMaterial) {
+        if (
+          mat.bumpTexture === texture ||
+          mat.specularTexture === texture ||
+          mat.ambientTexture === texture
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Copies sampler, UV transform, color-space, and metadata properties from one Texture to another.
+   */
+  private copyTextureProperties(source: Texture, target: Texture): void {
+    target.name = source.name;
+    target.hasAlpha = !!source.hasAlpha;
+    target.getAlphaFromRGB = !!source.getAlphaFromRGB;
+    target.gammaSpace = Boolean(source.gammaSpace);
+    target.level = source.level;
+    target.uScale = source.uScale;
+    target.vScale = source.vScale;
+    target.uOffset = source.uOffset;
+    target.vOffset = source.vOffset;
+    target.uAng = source.uAng;
+    target.vAng = source.vAng;
+    target.wAng = source.wAng;
+    target.uRotationCenter = source.uRotationCenter;
+    target.vRotationCenter = source.vRotationCenter;
+    target.wRotationCenter = source.wRotationCenter;
+    target.wrapU = source.wrapU;
+    target.wrapV = source.wrapV;
+    target.wrapR = source.wrapR;
+    target.coordinatesIndex = source.coordinatesIndex;
+    target.coordinatesMode = source.coordinatesMode;
+    target.anisotropicFilteringLevel = source.anisotropicFilteringLevel;
+  }
+
   public async optimizeAllTexturesToWebP(quality: number = 0.85, maxResolution: number = 1024): Promise<number> {
     const textures = this.scanSceneTextures();
     if (textures.length === 0) {
@@ -10587,7 +10665,9 @@ export class MeshEditorService {
 
     for (const tex of textures) {
       try {
-        const optimizedTexture = await this.convertTextureToWebP(tex, quality, maxResolution);
+        const optimizedTexture = await this.convertTextureToWebP(tex, quality, maxResolution, {
+          preserveDataPrecision: true,
+        });
         if (optimizedTexture) {
           this.replaceTextureInAllMaterials(tex, optimizedTexture);
           replacements.push({ oldTex: tex, newTex: optimizedTexture });
@@ -10615,31 +10695,57 @@ export class MeshEditorService {
         },
       });
       this.events.onTexturesChanged?.();
+      this.events.onStatusChanged?.('Ready');
+      this.events.onToast?.(`${optimizedCount} textures successfully optimized to WebP!`, 'success');
+    } else {
+      this.events.onStatusChanged?.('Ready');
+      this.events.onToast?.('Textures are already optimal (PBR data maps preserved losslessly).', 'info');
     }
-    this.events.onStatusChanged?.('Ready');
-    this.events.onToast?.(`${optimizedCount} textures successfully optimized to WebP!`, 'success');
     return optimizedCount;
   }
 
-  public async convertTextureToWebP(texture: Texture, quality: number, maxResolution: number): Promise<Texture | null> {
+  public async convertTextureToWebP(
+    texture: Texture,
+    quality: number,
+    maxResolution: number,
+    options?: { preserveDataPrecision?: boolean }
+  ): Promise<Texture | null> {
     const size = texture.getSize();
     let width = size.width;
     let height = size.height;
     if (width === 0 || height === 0) return null;
 
-    if (maxResolution > 0 && (width > maxResolution || height > maxResolution)) {
+    const needsResize = maxResolution > 0 && (width > maxResolution || height > maxResolution);
+    const isDataMap = !!options?.preserveDataPrecision && this.isPBRDataTexture(texture);
+
+    // Avoid lossy YUV WebP re-encoding on linear PBR data maps (roughness/metallic/normal)
+    // unless downscaling is needed, in which case re-encode losslessly as PNG.
+    if (isDataMap && !needsResize) {
+      return null;
+    }
+
+    if (needsResize) {
       const ratio = Math.min(maxResolution / width, maxResolution / height);
-      width = Math.round(width * ratio);
-      height = Math.round(height * ratio);
+      width = Math.max(1, Math.round(width * ratio));
+      height = Math.max(1, Math.round(height * ratio));
     }
 
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
-    const ctx = canvas.getContext('2d')!;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    const invertY = !!texture.invertY;
+    const noMipmap = texture.getInternalTexture()?.generateMipMaps === false;
 
     const source = (texture as any)._texture?._source;
-    if (source && (source instanceof HTMLImageElement || source instanceof ImageBitmap || source instanceof HTMLCanvasElement)) {
+    const isDrawableSource =
+      source &&
+      ((typeof HTMLImageElement !== 'undefined' && source instanceof HTMLImageElement) ||
+        (typeof ImageBitmap !== 'undefined' && source instanceof ImageBitmap) ||
+        (typeof HTMLCanvasElement !== 'undefined' && source instanceof HTMLCanvasElement));
+    if (isDrawableSource) {
       ctx.drawImage(source, 0, 0, width, height);
     } else {
       const pixels = await texture.readPixels();
@@ -10652,12 +10758,23 @@ export class MeshEditorService {
       tempCanvas.height = size.height;
       tempCanvas.getContext('2d')!.putImageData(imgData, 0, 0);
 
-      ctx.drawImage(tempCanvas, 0, 0, width, height);
+      // readPixels() yields WebGL GPU rows bottom-to-top (row 0 = v=0).
+      // When invertY is true, flip vertically so WebGL upload with UNPACK_FLIP_Y restores exact orientation.
+      if (invertY) {
+        ctx.save();
+        ctx.translate(0, height);
+        ctx.scale(1, -1);
+        ctx.drawImage(tempCanvas, 0, 0, width, height);
+        ctx.restore();
+      } else {
+        ctx.drawImage(tempCanvas, 0, 0, width, height);
+      }
     }
 
-    const webpUrl = canvas.toDataURL('image/webp', quality);
-    const newTex = new Texture(webpUrl, this.scene, false, false);
-    newTex.hasAlpha = !!texture.hasAlpha;
+    const mimeType = isDataMap ? 'image/png' : 'image/webp';
+    const dataUrl = isDataMap ? canvas.toDataURL(mimeType) : canvas.toDataURL(mimeType, quality);
+    const newTex = new Texture(dataUrl, this.scene, noMipmap, invertY, texture.samplingMode);
+    this.copyTextureProperties(texture, newTex);
     return newTex;
   }
 
@@ -10667,11 +10784,38 @@ export class MeshEditorService {
         if (mat.albedoTexture === oldTex) mat.albedoTexture = newTex;
         if (mat.bumpTexture === oldTex) mat.bumpTexture = newTex;
         if (mat.metallicTexture === oldTex) mat.metallicTexture = newTex;
+        if (mat.microSurfaceTexture === oldTex) mat.microSurfaceTexture = newTex;
+        if (mat.reflectivityTexture === oldTex) mat.reflectivityTexture = newTex;
+        if (mat.ambientTexture === oldTex) mat.ambientTexture = newTex;
+        if (mat.opacityTexture === oldTex) mat.opacityTexture = newTex;
         if (mat.emissiveTexture === oldTex) mat.emissiveTexture = newTex;
+        if (mat.lightmapTexture === oldTex) mat.lightmapTexture = newTex;
+        if (mat.metallicReflectanceTexture === oldTex) mat.metallicReflectanceTexture = newTex;
+        if (mat.reflectanceTexture === oldTex) mat.reflectanceTexture = newTex;
+        if (mat.clearCoat?.texture === oldTex) mat.clearCoat.texture = newTex;
+        if (mat.clearCoat?.bumpTexture === oldTex) mat.clearCoat.bumpTexture = newTex;
+        if (mat.clearCoat?.textureRoughness === oldTex) mat.clearCoat.textureRoughness = newTex;
+        if (mat.sheen?.texture === oldTex) mat.sheen.texture = newTex;
+        if (mat.sheen?.textureRoughness === oldTex) mat.sheen.textureRoughness = newTex;
+        if (mat.subSurface?.thicknessTexture === oldTex) mat.subSurface.thicknessTexture = newTex;
+        if (mat.anisotropy?.texture === oldTex) mat.anisotropy.texture = newTex;
+        if (mat.iridescence?.texture === oldTex) mat.iridescence.texture = newTex;
+        if (mat.iridescence?.thicknessTexture === oldTex) mat.iridescence.thicknessTexture = newTex;
       } else if (mat instanceof StandardMaterial) {
         if (mat.diffuseTexture === oldTex) mat.diffuseTexture = newTex;
         if (mat.bumpTexture === oldTex) mat.bumpTexture = newTex;
+        if (mat.specularTexture === oldTex) mat.specularTexture = newTex;
+        if (mat.ambientTexture === oldTex) mat.ambientTexture = newTex;
+        if (mat.opacityTexture === oldTex) mat.opacityTexture = newTex;
         if (mat.emissiveTexture === oldTex) mat.emissiveTexture = newTex;
+        if (mat.lightmapTexture === oldTex) mat.lightmapTexture = newTex;
+      } else if (mat instanceof TerrainMaterial) {
+        if (mat.diffuseTexture1 === oldTex) mat.diffuseTexture1 = newTex;
+        if (mat.diffuseTexture2 === oldTex) mat.diffuseTexture2 = newTex;
+        if (mat.diffuseTexture3 === oldTex) mat.diffuseTexture3 = newTex;
+        if (mat.bumpTexture1 === oldTex) mat.bumpTexture1 = newTex;
+        if (mat.bumpTexture2 === oldTex) mat.bumpTexture2 = newTex;
+        if (mat.bumpTexture3 === oldTex) mat.bumpTexture3 = newTex;
       }
     }
   }
@@ -10798,15 +10942,60 @@ export class MeshEditorService {
     const selectedSet = new Set(selectedNodes);
     if (selectedSet.has(node)) return true;
 
-    // Check if node is a linked bone transform node of any selected mesh
+    const selectedSkeletons = new Set<Skeleton>();
+    const selectedSkeletonIds = new Set<string>();
+
     for (const sel of selectedNodes) {
       if (sel instanceof AbstractMesh && (sel as Mesh).skeleton) {
-        for (const bone of (sel as Mesh).skeleton!.bones) {
-          if (bone.getTransformNode() === node) {
-            return true;
-          }
+        selectedSkeletons.add((sel as Mesh).skeleton!);
+        if ((sel as Mesh).skeleton!.id) {
+          selectedSkeletonIds.add((sel as Mesh).skeleton!.id);
+        }
+      } else if (sel?.metadata?.isBoneNode && sel.metadata?.skeletonId) {
+        selectedSkeletonIds.add(sel.metadata.skeletonId);
+      }
+    }
+
+    for (const skel of this.scene.skeletons) {
+      if (selectedSkeletons.has(skel) || selectedSkeletonIds.has(skel.id)) {
+        selectedSkeletons.add(skel);
+        if (skel.id) selectedSkeletonIds.add(skel.id);
+        continue;
+      }
+      for (const bone of skel.bones) {
+        const linked = bone.getTransformNode();
+        if (linked && selectedSet.has(linked)) {
+          selectedSkeletons.add(skel);
+          if (skel.id) selectedSkeletonIds.add(skel.id);
+          break;
         }
       }
+    }
+
+    // Include skinned meshes whose skeleton has a selected bone transform node
+    if (
+      node instanceof AbstractMesh &&
+      (node as Mesh).skeleton &&
+      (selectedSkeletons.has((node as Mesh).skeleton!) ||
+        selectedSkeletonIds.has((node as Mesh).skeleton!.id))
+    ) {
+      return true;
+    }
+
+    // Include linked bone transform nodes of any selected skinned mesh or selected bone
+    for (const skel of selectedSkeletons) {
+      for (const bone of skel.bones) {
+        if (bone.getTransformNode() === node) {
+          return true;
+        }
+      }
+    }
+    if (
+      node?.metadata?.isBoneNode &&
+      node.metadata?.skeletonId &&
+      selectedSkeletonIds.has(node.metadata.skeletonId)
+    ) {
+      return true;
     }
 
     // Check if any ancestor is in selectedSet (child of selected parent/group)
@@ -10874,7 +11063,7 @@ export class MeshEditorService {
     const restoreViewportShading = this.suspendViewportShadingForExport();
 
     // Non-destructive export-time geometry & texture optimization snapshots
-    const preExportVertexSnapshots: Array<{ mesh: Mesh; vertexData: VertexData }> = [];
+    const preExportSurfaceSnapshots: Array<{ mesh: Mesh; snapshot: MeshSurfaceSnapshot }> = [];
     const preExportTextureReplacements: Array<{ oldTex: Texture; newTex: Texture }> = [];
     let useDracoCompression = false;
 
@@ -10908,9 +11097,9 @@ export class MeshEditorService {
         if (needsGeometryPass) {
           this.events.onStatusChanged?.('Optimizing geometry for export...', true);
           for (const m of targetMeshes) {
-            preExportVertexSnapshots.push({
+            preExportSurfaceSnapshots.push({
               mesh: m,
-              vertexData: VertexData.ExtractFromMesh(m),
+              snapshot: captureMeshSurfaceSnapshot(m),
             });
           }
           await ModelCompressor.optimizeMeshes(targetMeshes, resolved);
@@ -10925,7 +11114,9 @@ export class MeshEditorService {
           const maxResolution = opts.textureOptimization.maxResolution ?? 1024;
           for (const tex of textures) {
             try {
-              const optimizedTexture = await this.convertTextureToWebP(tex, quality, maxResolution);
+              const optimizedTexture = await this.convertTextureToWebP(tex, quality, maxResolution, {
+                preserveDataPrecision: true,
+              });
               if (optimizedTexture) {
                 this.replaceTextureInAllMaterials(tex, optimizedTexture);
                 preExportTextureReplacements.push({ oldTex: tex, newTex: optimizedTexture });
@@ -11035,33 +11226,168 @@ export class MeshEditorService {
         this.scene.metadata = { ...(this.scene.metadata || {}), meshEditor: projectData };
 
         const originalDoNotSerialize = new Map<any, boolean>();
-        const nodesToInspect: any[] = [
+        const markDoNotSerialize = (target: any, value: boolean): void => {
+          if (!target) return;
+          if (!originalDoNotSerialize.has(target)) {
+            originalDoNotSerialize.set(target, !!target.doNotSerialize);
+          }
+          if (value) {
+            target.doNotSerialize = true;
+          }
+        };
+
+        // Determine exported meshes and collect only the materials, multiMaterials,
+        // skeletons, and bone nodes actively referenced by them.
+        const exportedMeshes = new Set<AbstractMesh>();
+        const usedMaterials = new Set<Material>();
+        const usedMultiMaterials = new Set<MultiMaterial>();
+        const usedSkeletons = new Set<Skeleton>();
+        const usedSkeletonIds = new Set<string>();
+        const usedBoneTransformNodes = new Set<any>();
+
+        for (const mesh of this.scene.meshes) {
+          if (!mesh) continue;
+          const includeMesh = this.shouldExportNode(mesh, opts.selectedOnly) && mesh !== this.gridMesh;
+          if (includeMesh) {
+            exportedMeshes.add(mesh);
+            if (mesh.material instanceof MultiMaterial) {
+              usedMultiMaterials.add(mesh.material);
+              for (const subMat of mesh.material.subMaterials) {
+                if (subMat) usedMaterials.add(subMat);
+              }
+            } else if (mesh.material) {
+              usedMaterials.add(mesh.material);
+            }
+            if (mesh.skeleton) {
+              usedSkeletons.add(mesh.skeleton);
+              if (mesh.skeleton.id) usedSkeletonIds.add(mesh.skeleton.id);
+              for (const bone of mesh.skeleton.bones) {
+                const linked = bone.getTransformNode();
+                if (linked) usedBoneTransformNodes.add(linked);
+              }
+            }
+          }
+        }
+
+        const excludedEditorNodes: any[] = [
           this.camera,
           this.ambientLight,
           this.sunLight,
           this.gridMesh,
           this.facetHighlightMesh,
           this.selectionProxyNode,
-          ...this.scene.meshes,
-          ...this.scene.transformNodes,
         ];
+        for (const node of excludedEditorNodes) {
+          markDoNotSerialize(node, true);
+        }
 
-        for (const node of nodesToInspect) {
-          if (!node) continue;
-          originalDoNotSerialize.set(node, !!node.doNotSerialize);
-          if (
-            !this.shouldExportNode(node, opts.selectedOnly) ||
-            node === this.gridMesh ||
-            node === this.camera ||
-            node === this.ambientLight ||
-            node === this.sunLight
-          ) {
-            node.doNotSerialize = true;
+        for (const mesh of this.scene.meshes) {
+          markDoNotSerialize(mesh, !exportedMeshes.has(mesh));
+        }
+
+        for (const tNode of this.scene.transformNodes) {
+          if (!tNode) continue;
+          let excludeNode = !this.shouldExportNode(tNode, opts.selectedOnly);
+          if (!excludeNode && tNode.metadata?.isBoneNode) {
+            const belongsToExportedRig =
+              usedBoneTransformNodes.has(tNode) ||
+              (typeof tNode.metadata?.skeletonId === 'string' &&
+                usedSkeletonIds.has(tNode.metadata.skeletonId));
+            if (!belongsToExportedRig) {
+              excludeNode = true;
+            }
           }
+          markDoNotSerialize(tNode, excludeNode);
+        }
+
+        // Exclude editor helper materials (especially GridMaterial, which breaks standard
+        // Babylon loaders when @babylonjs/materials is not registered) and unused/orphaned materials.
+        for (const mat of this.scene.materials) {
+          if (!mat) continue;
+          const excludeMat = mat instanceof GridMaterial || !usedMaterials.has(mat);
+          markDoNotSerialize(mat, excludeMat);
+        }
+
+        // Exclude orphaned skeletons not referenced by any exported mesh.
+        for (const skel of this.scene.skeletons) {
+          if (!skel) continue;
+          markDoNotSerialize(skel, !usedSkeletons.has(skel));
         }
 
         try {
           const serialized = SceneSerializer.Serialize(this.scene);
+
+          // SceneSerializer does not check doNotSerialize on multiMaterials, so filter out orphaned entries.
+          if (Array.isArray(serialized.multiMaterials)) {
+            const usedMultiMatUniqueIds = new Set<number>();
+            const usedMultiMatIds = new Set<string>();
+            for (const mm of usedMultiMaterials) {
+              if (typeof mm.uniqueId === 'number') usedMultiMatUniqueIds.add(mm.uniqueId);
+              if (typeof mm.id === 'string') usedMultiMatIds.add(mm.id);
+            }
+            serialized.multiMaterials = serialized.multiMaterials.filter((mm: any) => {
+              if (typeof mm?.uniqueId === 'number') {
+                return usedMultiMatUniqueIds.has(mm.uniqueId);
+              }
+              return typeof mm?.id === 'string' && usedMultiMatIds.has(mm.id);
+            });
+          }
+
+          // Strip internal editor effect layers (e.g. editor_highlight).
+          if (Array.isArray(serialized.effectLayers)) {
+            serialized.effectLayers = serialized.effectLayers.filter(
+              (layer: any) =>
+                layer &&
+                layer.name !== 'editor_highlight' &&
+                !String(layer.name || '').startsWith('editor_')
+            );
+          }
+
+          // Strip the editor's built-in procedural daylight cubemap (recreated on startup;
+          // serializing it bloats the file with 6 BMP data URLs concatenated into url).
+          if (
+            serialized.environmentTexture &&
+            (serialized.environmentTexture === 'procedural_daylight_env' ||
+              serialized.environmentTexture?.name === 'procedural_daylight_env')
+          ) {
+            delete serialized.environmentTexture;
+          }
+
+          // Remove activeCameraID if it points to a camera that was not serialized (e.g. editorCamera).
+          if (serialized.activeCameraID !== undefined) {
+            const exportedCameraIds = new Set(
+              Array.isArray(serialized.cameras) ? serialized.cameras.map((c: any) => c?.id) : []
+            );
+            if (!exportedCameraIds.has(serialized.activeCameraID)) {
+              delete serialized.activeCameraID;
+            }
+          }
+
+          // Guard against silently saving an empty .babylon file with 0 meshes.
+          const serializedMeshCount = Array.isArray(serialized.meshes) ? serialized.meshes.length : 0;
+          const hasEmbeddedToolState = !!(
+            projectData.tools.voxelPainter ||
+            projectData.tools.pathExtrusion ||
+            projectData.tools.heightmap ||
+            projectData.tools.shaderStudio
+          );
+          if (serializedMeshCount === 0) {
+            if (opts.selectedOnly) {
+              throw new Error(
+                'No exportable meshes found in the current selection. Select one or more meshes or disable "Export selected objects only".'
+              );
+            }
+            const hasUserMeshes = this.importedMeshes.some((m) => !m.isDisposed());
+            if (hasUserMeshes) {
+              throw new Error(
+                'No exportable meshes were serialized. Ensure your meshes and their parent groups are enabled.'
+              );
+            }
+            if (!hasEmbeddedToolState) {
+              throw new Error('No meshes or project data available to export.');
+            }
+          }
+
           exportedBlob = serializeJsonToBlob(serialized, 'application/json');
           downloadFallback = () => {
             const url = URL.createObjectURL(exportedBlob!);
@@ -11072,8 +11398,8 @@ export class MeshEditorService {
             setTimeout(() => URL.revokeObjectURL(url), 5000);
           };
         } finally {
-          for (const [node, original] of originalDoNotSerialize.entries()) {
-            node.doNotSerialize = original;
+          for (const [target, original] of originalDoNotSerialize.entries()) {
+            target.doNotSerialize = original;
           }
         }
       }
@@ -11089,7 +11415,7 @@ export class MeshEditorService {
           this.markDocumentClean();
         }
         const sizeNote =
-          exportedBlob && (preExportVertexSnapshots.length > 0 || preExportTextureReplacements.length > 0 || useDracoCompression)
+          exportedBlob && (preExportSurfaceSnapshots.length > 0 || preExportTextureReplacements.length > 0 || useDracoCompression)
             ? ` (${exportedBlob.size < 1024 * 1024 ? `${(exportedBlob.size / 1024).toFixed(1)} KB` : `${(exportedBlob.size / (1024 * 1024)).toFixed(2)} MB`})`
             : '';
         this.events.onToast?.(`Model successfully exported as ${format.toUpperCase()}${sizeNote}!`, 'success');
@@ -11117,13 +11443,10 @@ export class MeshEditorService {
           // Ignore disposal errors
         }
       }
-      // Restore non-destructive export-time geometry snapshots
-      for (const snap of preExportVertexSnapshots) {
-        if (!snap.mesh.isDisposed()) {
-          snap.vertexData.applyToMesh(
-            snap.mesh,
-            snap.mesh.isVertexBufferUpdatable(VertexBuffer.PositionKind)
-          );
+      // Restore non-destructive export-time geometry snapshots (including subMeshes & tangents)
+      for (const entry of preExportSurfaceSnapshots) {
+        if (!entry.mesh.isDisposed()) {
+          restoreMeshSurfaceSnapshot(entry.mesh, entry.snapshot);
         }
       }
       this.heightmapController?.restoreMeshesAfterExport();
@@ -11196,41 +11519,35 @@ export class MeshEditorService {
       throw new Error('No 3D meshes available in scene to compress.');
     }
 
-    // Capture pre-compression vertex data snapshots for undo
+    // Capture full pre-compression surface snapshots (including subMeshes, tangents, materials) for undo
     const preSnapshots = targetMeshes.map((m) => ({
       mesh: m,
-      vertexData: VertexData.ExtractFromMesh(m),
+      snapshot: captureMeshSurfaceSnapshot(m),
     }));
 
     const stats = await ModelCompressor.optimizeMeshes(targetMeshes, options);
 
-    // Capture post-compression snapshots for redo
+    // Capture full post-compression surface snapshots for redo
     const postSnapshots = targetMeshes.map((m) => ({
       mesh: m,
-      vertexData: VertexData.ExtractFromMesh(m),
+      snapshot: captureMeshSurfaceSnapshot(m),
     }));
 
     this.recordAction({
       name: `Compress Model (${stats.duplicateVerticesRemoved} duplicate verts welded, ${stats.degenerateFacesRemoved} faces cleaned)`,
       undo: () => {
-        for (const snap of preSnapshots) {
-          if (!snap.mesh.isDisposed()) {
-            snap.vertexData.applyToMesh(
-              snap.mesh,
-              snap.mesh.isVertexBufferUpdatable(VertexBuffer.PositionKind)
-            );
+        for (const entry of preSnapshots) {
+          if (!entry.mesh.isDisposed()) {
+            restoreMeshSurfaceSnapshot(entry.mesh, entry.snapshot);
           }
         }
         this.updateStats();
         this.events.onSceneModified?.();
       },
       redo: () => {
-        for (const snap of postSnapshots) {
-          if (!snap.mesh.isDisposed()) {
-            snap.vertexData.applyToMesh(
-              snap.mesh,
-              snap.mesh.isVertexBufferUpdatable(VertexBuffer.PositionKind)
-            );
+        for (const entry of postSnapshots) {
+          if (!entry.mesh.isDisposed()) {
+            restoreMeshSurfaceSnapshot(entry.mesh, entry.snapshot);
           }
         }
         this.updateStats();

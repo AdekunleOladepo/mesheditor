@@ -1,11 +1,18 @@
 import {
+  Bone,
   Material,
+  Matrix,
   Mesh,
   MultiMaterial,
   NullEngine,
   PBRMaterial,
   PointerEventTypes,
+  Scene,
+  SceneLoader,
+  Skeleton,
+  StandardMaterial,
   SubMesh,
+  TransformNode,
   Vector3,
   VertexBuffer,
   VertexData,
@@ -1844,6 +1851,129 @@ describe('MeshEditorService Integration Tests (Babylon NullEngine)', () => {
       expect(service.voxelPainter.blocks.has('0,0,0')).toBe(true);
       expect(service.voxelPainter.blocks.has('0,1,0')).toBe(true);
       expect(service.voxelPainter.blocks.has('1,0,0')).toBe(true);
+    });
+
+    it('strips internal editor materials (GridMaterial), highlight layer, orphaned assets, and dangling activeCameraID from .babylon exports', async () => {
+      service.clearModel();
+
+      const keptBox = service.createPrimitive(defaultPrimitiveConfig({ shape: 'Box', name: 'KeptMesh' }));
+      const keptMat = new PBRMaterial('KeptPBR', service.scene);
+      keptBox.material = keptMat;
+
+      // Create and soft-delete a mesh with its own material & multiMaterial
+      const deletedBox = service.createPrimitive(defaultPrimitiveConfig({ shape: 'Box', name: 'DeletedMesh' }));
+      const deletedMat = new PBRMaterial('DeletedPBR', service.scene);
+      const orphanMulti = new MultiMaterial('OrphanMulti', service.scene);
+      orphanMulti.subMaterials.push(deletedMat);
+      deletedBox.material = orphanMulti;
+      service.selectMesh(deletedBox);
+      service.deleteSelected();
+
+      // Create an internal editor helper material to ensure it is excluded
+      const helperMat = new StandardMaterial('editor_rig_active_marker_mat', service.scene);
+      expect(helperMat).toBeDefined();
+
+      let exportedBlob: Blob | null = null;
+      service.events.onExportModel = async (blob, _filename, format) => {
+        if (format === 'babylon') exportedBlob = blob;
+        return true;
+      };
+
+      await service.exportCurrentModel({ format: 'babylon', filename: 'clean_babylon' });
+
+      expect(exportedBlob).not.toBeNull();
+      const jsonText = await (exportedBlob as unknown as Blob).text();
+      const parsed = JSON.parse(jsonText);
+
+      // Only the active user mesh and its material should be serialized
+      expect(parsed.meshes.map((m: any) => m.name)).toEqual([keptBox.name]);
+      const matNames = (parsed.materials || []).map((m: any) => m.name);
+      const matTypes = (parsed.materials || []).map((m: any) => m.customType);
+      expect(matNames).toContain('KeptPBR');
+      expect(matNames).not.toContain('gridMat');
+      expect(matNames).not.toContain('DeletedPBR');
+      expect(matNames).not.toContain('editor_rig_active_marker_mat');
+      expect(matTypes).not.toContain('BABYLON.GridMaterial');
+      expect(parsed.multiMaterials || []).toHaveLength(0);
+      expect((parsed.effectLayers || []).map((l: any) => l.name)).not.toContain('editor_highlight');
+      expect(parsed.environmentTexture).toBeUndefined();
+      expect(parsed.activeCameraID).toBeUndefined();
+
+      // Verify exported .babylon can be cleanly loaded back by Babylon's SceneLoader
+      const verifyScene = new Scene(engine);
+      try {
+        const res = await SceneLoader.ImportMeshAsync('', '', 'data:' + jsonText, verifyScene, undefined, '.babylon');
+        expect(res.meshes.map((m) => m.name)).toEqual([keptBox.name]);
+      } finally {
+        verifyScene.dispose();
+      }
+    });
+
+    it('includes the rigged mesh and full skeleton when exporting selectedOnly with a bone node selected', async () => {
+      service.clearModel();
+
+      const rigMesh = service.createPrimitive(defaultPrimitiveConfig({ shape: 'Box', name: 'RiggedWorker' }));
+      const otherMesh = service.createPrimitive(defaultPrimitiveConfig({ shape: 'Sphere', name: 'OtherProp' }));
+
+      const skeleton = new Skeleton('RiggedWorker_Skeleton', 'RiggedWorker_skel_id', service.scene);
+      const rootBone = new Bone('Root', skeleton, null, Matrix.Identity());
+      const hipsBone = new Bone('Hips', skeleton, rootBone, Matrix.Translation(0, 1, 0));
+
+      const rootNode = new TransformNode('Root', service.scene);
+      rootNode.metadata = { isBoneNode: true, skeletonId: skeleton.id };
+      rootBone.linkTransformNode(rootNode);
+
+      const hipsNode = new TransformNode('Hips', service.scene);
+      hipsNode.parent = rootNode;
+      hipsNode.metadata = { isBoneNode: true, skeletonId: skeleton.id };
+      hipsBone.linkTransformNode(hipsNode);
+
+      rigMesh.skeleton = skeleton;
+
+      // Select only the Root bone transform node and export selectedOnly
+      service.selectNodes([rootNode]);
+
+      let exportedBlob: Blob | null = null;
+      service.events.onExportModel = async (blob, _filename, format) => {
+        if (format === 'babylon') exportedBlob = blob;
+        return true;
+      };
+
+      await service.exportCurrentModel({
+        format: 'babylon',
+        filename: 'rigged_selected_bone',
+        selectedOnly: true,
+      });
+
+      expect(exportedBlob).not.toBeNull();
+      const parsed = JSON.parse(await (exportedBlob as unknown as Blob).text());
+      expect(parsed.meshes.map((m: any) => m.name)).toEqual([rigMesh.name]);
+      expect(parsed.meshes.map((m: any) => m.name)).not.toContain(otherMesh.name);
+      expect(parsed.skeletons).toHaveLength(1);
+      expect(parsed.transformNodes.map((t: any) => t.name)).toEqual(expect.arrayContaining(['Root', 'Hips']));
+    });
+
+    it('rejects .babylon export when selectedOnly yields 0 exportable meshes', async () => {
+      service.clearModel();
+      service.createPrimitive(defaultPrimitiveConfig({ shape: 'Box', name: 'SceneBox' }));
+      const emptyNode = new TransformNode('EmptyNode', service.scene);
+      service.selectNodes([emptyNode]);
+
+      const onExportSpy = vi.fn().mockResolvedValue(true);
+      const onToastSpy = vi.fn();
+      service.events.onExportModel = onExportSpy;
+      service.events.onToast = onToastSpy;
+
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      await service.exportCurrentModel({
+        format: 'babylon',
+        filename: 'empty_selection',
+        selectedOnly: true,
+      });
+      consoleError.mockRestore();
+
+      expect(onExportSpy).not.toHaveBeenCalled();
+      expect(onToastSpy).toHaveBeenCalledWith(expect.stringContaining('No exportable meshes'), 'error');
     });
 
     it('excludes deleted meshes when exporting GLTF/GLB and restores them on undo', async () => {

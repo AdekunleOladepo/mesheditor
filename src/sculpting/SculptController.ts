@@ -1854,6 +1854,8 @@ export class SculptController {
       : null;
     const preMaterial = mesh.material;
     const hasSubMeshes = !!(mesh.subMeshes && mesh.subMeshes.length > 1);
+    const useRightHandedSystem = ModelCompressor.detectRightHandedWinding(mesh);
+    const hadTangents = !!(mesh.getVerticesData(VertexBuffer.TangentKind)?.length);
 
     if (currentFaces > targetFaces) {
       if (hasSubMeshes) {
@@ -1969,9 +1971,10 @@ export class SculptController {
       const indices = mesh.getIndices();
       if (positions && indices) {
         const normals: number[] = [];
-        VertexData.ComputeNormals(positions, indices, normals);
+        VertexData.ComputeNormals(positions, indices, normals, { useRightHandedSystem });
         mesh.setVerticesData(VertexBuffer.NormalKind, normals, true);
       }
+      ModelCompressor.recomputeMeshTangentsIfNeeded(mesh, hadTangents);
     } else {
       // Mesh is already within or below polygon target budget:
       // recalculate smooth normals in-place WITHOUT destroying submeshes and MultiMaterial!
@@ -1979,9 +1982,10 @@ export class SculptController {
       const indices = mesh.getIndices();
       if (positions && indices) {
         const normals: number[] = [];
-        VertexData.ComputeNormals(positions, indices, normals);
+        VertexData.ComputeNormals(positions, indices, normals, { useRightHandedSystem });
         mesh.setVerticesData(VertexBuffer.NormalKind, normals, true);
       }
+      ModelCompressor.recomputeMeshTangentsIfNeeded(mesh, hadTangents);
     }
 
     ensureVertexAttributesMatchPositions(mesh, preSurfaceSnapshot);
