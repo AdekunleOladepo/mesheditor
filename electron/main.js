@@ -10,6 +10,185 @@ app.commandLine.appendSwitch('enable-zero-copy');
 const openWindows = new Set();
 const pendingInitialFiles = [];
 const MAX_RECENT_FILES = 12;
+let activeSplashController = null;
+
+function getAppVersion() {
+  try {
+    const pkg = require('../package.json');
+    if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) {
+      return pkg.version.trim();
+    }
+  } catch {
+    // Fall back to Electron's app.getVersion()
+  }
+  return app.getVersion();
+}
+
+/**
+ * Creates a frameless splash screen window shown during initial app launch.
+ */
+function createSplashController() {
+  const splashPath = path.join(__dirname, 'splash.html');
+  if (!fs.existsSync(splashPath)) {
+    return null;
+  }
+
+  const MIN_SPLASH_MS = 1100;
+  const FADE_OUT_MS = 260;
+  const MAX_SPLASH_TIMEOUT_MS = 9000;
+
+  const createdAt = Date.now();
+  let settled = false;
+  let splashLoaded = false;
+  let pendingUpdate = null;
+  let attachedWin = null;
+  let revealDelayTimer = null;
+  let fadeTimer = null;
+  let fallbackTimer = null;
+
+  const splashWin = new BrowserWindow({
+    width: 720,
+    height: 405,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    movable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    center: true,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    show: false,
+    hasShadow: true,
+    backgroundColor: '#00000000',
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  const clearTimers = () => {
+    if (revealDelayTimer) {
+      clearTimeout(revealDelayTimer);
+      revealDelayTimer = null;
+    }
+    if (fadeTimer) {
+      clearTimeout(fadeTimer);
+      fadeTimer = null;
+    }
+    if (fallbackTimer) {
+      clearTimeout(fallbackTimer);
+      fallbackTimer = null;
+    }
+  };
+
+  const runSplashScript = (code) => {
+    if (!splashWin || splashWin.isDestroyed()) return;
+    splashWin.webContents.executeJavaScript(code).catch(() => {
+      // Ignore if splash is already closing
+    });
+  };
+
+  const setProgress = (percent, statusText) => {
+    if (settled || !splashWin || splashWin.isDestroyed()) return;
+    if (!splashLoaded) {
+      pendingUpdate = { percent, statusText };
+      return;
+    }
+    runSplashScript(
+      `window.__updateSplash && window.__updateSplash(${JSON.stringify(percent)}, ${JSON.stringify(statusText || '')});`
+    );
+  };
+
+  const destroySplash = () => {
+    clearTimers();
+    if (splashWin && !splashWin.isDestroyed()) {
+      splashWin.destroy();
+    }
+    if (activeSplashController === controller) {
+      activeSplashController = null;
+    }
+  };
+
+  const revealWindow = (win, { immediate = false } = {}) => {
+    if (settled) return;
+    settled = true;
+    clearTimers();
+
+    const targetWin = win || attachedWin;
+    const finishAndShow = () => {
+      if (targetWin && !targetWin.isDestroyed()) {
+        targetWin.show();
+        targetWin.focus();
+      }
+      destroySplash();
+    };
+
+    if (immediate || !splashWin || splashWin.isDestroyed()) {
+      finishAndShow();
+      return;
+    }
+
+    const elapsed = Date.now() - createdAt;
+    const waitMs = Math.max(0, MIN_SPLASH_MS - elapsed);
+
+    revealDelayTimer = setTimeout(() => {
+      revealDelayTimer = null;
+      runSplashScript(`window.__finishSplash && window.__finishSplash(${JSON.stringify('Launching Studio...')});`);
+      fadeTimer = setTimeout(() => {
+        fadeTimer = null;
+        finishAndShow();
+      }, FADE_OUT_MS);
+    }, waitMs);
+  };
+
+  splashWin.once('ready-to-show', () => {
+    if (!settled && !splashWin.isDestroyed()) {
+      splashWin.show();
+    }
+  });
+
+  splashWin.webContents.once('did-finish-load', () => {
+    splashLoaded = true;
+    if (pendingUpdate) {
+      const { percent, statusText } = pendingUpdate;
+      pendingUpdate = null;
+      setProgress(percent, statusText);
+    }
+  });
+
+  splashWin.on('closed', () => {
+    clearTimers();
+    if (activeSplashController === controller) {
+      activeSplashController = null;
+    }
+  });
+
+  splashWin.loadFile(splashPath, {
+    query: { version: getAppVersion() },
+  });
+
+  fallbackTimer = setTimeout(() => {
+    revealWindow(attachedWin, { immediate: false });
+  }, MAX_SPLASH_TIMEOUT_MS);
+
+  const controller = {
+    attachWindow: (win) => {
+      attachedWin = win;
+    },
+    setProgress,
+    revealWindow,
+    closeImmediate: () => {
+      settled = true;
+      destroySplash();
+    },
+  };
+
+  activeSplashController = controller;
+  return controller;
+}
 
 const MIME_MAP = {
   '.glb': 'model/gltf-binary',
@@ -668,9 +847,10 @@ function createApplicationMenu() {
   Menu.setApplicationMenu(menu);
 }
 
-function createWindow(filePathsToOpen = null) {
+function createWindow(filePathsToOpen = null, options = {}) {
   const isMac = process.platform === 'darwin';
   const iconPath = path.join(__dirname, '..', 'build', isMac ? 'icon.icns' : 'icon.png');
+  const splashController = options?.splashController || null;
 
   const win = new BrowserWindow({
     width: 1480,
@@ -692,21 +872,53 @@ function createWindow(filePathsToOpen = null) {
 
   win._pendingFiles = Array.isArray(filePathsToOpen) && filePathsToOpen.length > 0 ? [...filePathsToOpen] : [];
   win._isRendererReady = false;
+  win._isReadyToShow = false;
   win._hasLoadedDocument = false;
   openWindows.add(win);
 
   if (isMac && app.setAboutPanelOptions) {
     app.setAboutPanelOptions({
       applicationName: 'Mesh Editor',
-      applicationVersion: app.getVersion(),
+      applicationVersion: getAppVersion(),
       copyright: 'Copyright © 2026 Daniel Peer',
       credits: 'Mesh Editor can create, edit and convert 3D meshes in common formats',
     });
   }
 
-  win.once('ready-to-show', () => {
-    win.show();
-  });
+  if (splashController) {
+    splashController.attachWindow(win);
+    splashController.setProgress(24, 'Loading Mesh Editor...');
+
+    win.webContents.once('dom-ready', () => {
+      splashController.setProgress(52, 'Initializing 3D Engine...');
+    });
+
+    win.once('ready-to-show', () => {
+      win._isReadyToShow = true;
+      splashController.setProgress(82, 'Preparing 3D Workspace...');
+      if (win._isRendererReady) {
+        splashController.revealWindow(win);
+      }
+    });
+
+    win.webContents.on('did-fail-load', (_event, errorCode, _errorDescription, _validatedURL, isMainFrame) => {
+      if (isMainFrame && errorCode !== -3) {
+        splashController.revealWindow(win, { immediate: true });
+      }
+    });
+
+    win._onRendererReady = () => {
+      splashController.setProgress(96, 'Finalizing 3D Scene...');
+      if (win._isReadyToShow) {
+        splashController.revealWindow(win);
+      }
+    };
+  } else {
+    win.once('ready-to-show', () => {
+      win._isReadyToShow = true;
+      win.show();
+    });
+  }
 
   // Open external links (e.g. ChatGPT/Codex OAuth sign-in, docs, GitHub) in the user's system browser
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -729,6 +941,9 @@ function createWindow(filePathsToOpen = null) {
 
   win.on('closed', () => {
     openWindows.delete(win);
+    if (splashController) {
+      splashController.closeImmediate();
+    }
   });
 
   return win;
@@ -739,6 +954,11 @@ ipcMain.on('app:ready', (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (win && !win.isDestroyed()) {
     win._isRendererReady = true;
+    if (typeof win._onRendererReady === 'function') {
+      const handler = win._onRendererReady;
+      win._onRendererReady = null;
+      handler();
+    }
     if (win._pendingFiles && win._pendingFiles.length > 0) {
       const files = [...win._pendingFiles];
       win._pendingFiles.length = 0;
@@ -976,13 +1196,15 @@ function startEmbeddedLocalAIBridge() {
 }
 
 app.whenReady().then(() => {
+  const splashController = createSplashController();
+
   startEmbeddedLocalAIBridge();
   createApplicationMenu();
 
   const cliFiles = getCommandLineFileArgs();
   const initialFiles = pendingInitialFiles.length > 0 ? pendingInitialFiles : cliFiles;
 
-  createWindow(initialFiles.length > 0 ? initialFiles : null);
+  createWindow(initialFiles.length > 0 ? initialFiles : null, { splashController });
 
   app.on('activate', () => {
     if (openWindows.size === 0) {
@@ -992,6 +1214,9 @@ app.whenReady().then(() => {
 });
 
 app.on('will-quit', () => {
+  if (activeSplashController) {
+    activeSplashController.closeImmediate();
+  }
   if (localBridgeServer && typeof localBridgeServer.close === 'function') {
     try {
       localBridgeServer.close();

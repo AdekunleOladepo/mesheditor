@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline';"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mesh Editor</title>
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: transparent;
+        font-family:
+          -apple-system,
+          BlinkMacSystemFont,
+          'SF Pro Text',
+          'Segoe UI',
+          Roboto,
+          Helvetica,
+          Arial,
+          sans-serif;
+        color: #e6f1ff;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .splash-card {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        border-radius: 14px;
+        overflow: hidden;
+        background: #070b14;
+        border: 1px solid rgba(108, 200, 255, 0.28);
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.14),
+          inset 0 0 28px rgba(56, 189, 248, 0.08);
+        -webkit-app-region: drag;
+        opacity: 1;
+        transform: scale(1);
+        transition:
+          opacity 220ms ease-out,
+          transform 220ms ease-out;
+      }
+
+      .splash-card.is-closing {
+        opacity: 0;
+        transform: scale(0.985);
+      }
+
+      .splash-cover {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+        pointer-events: none;
+      }
+
+      .splash-hud {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        padding: 26px 20px 14px;
+        background: linear-gradient(
+          to top,
+          rgba(5, 9, 18, 0.94) 0%,
+          rgba(5, 9, 18, 0.72) 56%,
+          rgba(5, 9, 18, 0) 100%
+        );
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+      }
+
+      .splash-status-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      .splash-status-left {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .splash-spinner {
+        width: 14px;
+        height: 14px;
+        flex: 0 0 auto;
+        border-radius: 50%;
+        border: 2px solid rgba(96, 195, 255, 0.22);
+        border-top-color: #60c8ff;
+        border-right-color: #93e4ff;
+        animation: splash-spin 780ms linear infinite;
+      }
+
+      .splash-card.is-ready .splash-spinner {
+        border-color: #4ade80;
+        animation: none;
+      }
+
+      .splash-status-text {
+        font-size: 12px;
+        font-weight: 500;
+        letter-spacing: 0.015em;
+        color: rgba(226, 240, 255, 0.92);
+        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.75);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .splash-meta-right {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex: 0 0 auto;
+      }
+
+      .splash-percent {
+        font-size: 11px;
+        font-weight: 500;
+        font-variant-numeric: tabular-nums;
+        color: rgba(168, 212, 255, 0.78);
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
+      }
+
+      .splash-version {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.03em;
+        font-variant-numeric: tabular-nums;
+        color: #bce8ff;
+        background: rgba(13, 25, 46, 0.78);
+        border: 1px solid rgba(96, 195, 255, 0.34);
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+      }
+
+      .splash-version:empty {
+        display: none;
+      }
+
+      .splash-progress-track {
+        position: relative;
+        width: 100%;
+        height: 4px;
+        border-radius: 999px;
+        overflow: hidden;
+        background: rgba(148, 197, 255, 0.16);
+      }
+
+      .splash-progress-fill {
+        position: relative;
+        width: 12%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #2563eb 0%, #38bdf8 58%, #a5f3fc 100%);
+        box-shadow: 0 0 12px rgba(56, 189, 248, 0.75);
+        transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1);
+        overflow: hidden;
+      }
+
+      .splash-progress-fill::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(
+          90deg,
+          transparent 0%,
+          rgba(255, 255, 255, 0.45) 50%,
+          transparent 100%
+        );
+        transform: translateX(-100%);
+        animation: splash-shimmer 1.35s ease-in-out infinite;
+      }
+
+      @keyframes splash-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      @keyframes splash-shimmer {
+        to {
+          transform: translateX(220%);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .splash-spinner,
+        .splash-progress-fill::after {
+          animation: none;
+        }
+        .splash-card,
+        .splash-progress-fill {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="splashCard" class="splash-card" role="status" aria-live="polite">
+      <img class="splash-cover" src="./splash-cover.jpg" alt="Mesh Editor 3D Studio" draggable="false" />
+
+      <div class="splash-hud">
+        <div class="splash-status-row">
+          <div class="splash-status-left">
+            <span class="splash-spinner" aria-hidden="true"></span>
+            <span id="splashStatus" class="splash-status-text">Starting Mesh Editor...</span>
+          </div>
+          <div class="splash-meta-right">
+            <span id="splashPercent" class="splash-percent">12%</span>
+            <span id="splashVersion" class="splash-version"></span>
+          </div>
+        </div>
+
+        <div
+          id="splashProgressTrack"
+          class="splash-progress-track"
+          role="progressbar"
+          aria-label="Loading Mesh Editor"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="12"
+        >
+          <div id="splashProgressFill" class="splash-progress-fill"></div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      (() => {
+        const cardEl = document.getElementById('splashCard');
+        const statusEl = document.getElementById('splashStatus');
+        const percentEl = document.getElementById('splashPercent');
+        const versionEl = document.getElementById('splashVersion');
+        const trackEl = document.getElementById('splashProgressTrack');
+        const fillEl = document.getElementById('splashProgressFill');
+
+        const params = new URLSearchParams(window.location.search);
+        const version = (params.get('version') || '').trim();
+        if (version && versionEl) {
+          versionEl.textContent = version.startsWith('v') ? version : `v${version}`;
+        }
+
+        let currentPercent = 12;
+        let finished = false;
+
+        function renderProgress(nextPercent, nextStatus) {
+          const clamped = Math.max(currentPercent, Math.min(100, Math.round(nextPercent)));
+          currentPercent = clamped;
+          if (fillEl) fillEl.style.width = `${clamped}%`;
+          if (percentEl) percentEl.textContent = `${clamped}%`;
+          if (trackEl) trackEl.setAttribute('aria-valuenow', String(clamped));
+          if (typeof nextStatus === 'string' && nextStatus.trim() && statusEl) {
+            statusEl.textContent = nextStatus.trim();
+          }
+        }
+
+        // Gently advance progress while main window initializes so the bar always feels alive
+        const trickleTimer = window.setInterval(() => {
+          if (finished || currentPercent >= 90) return;
+          const remaining = 90 - currentPercent;
+          const step = Math.max(1, Math.round(remaining * 0.12));
+          renderProgress(currentPercent + step);
+        }, 180);
+
+        window.__updateSplash = (percent, statusText) => {
+          if (finished) return;
+          if (typeof percent === 'number' && Number.isFinite(percent)) {
+            renderProgress(percent, statusText);
+          } else if (typeof statusText === 'string' && statusText.trim() && statusEl) {
+            statusEl.textContent = statusText.trim();
+          }
+        };
+
+        window.__finishSplash = (statusText) => {
+          if (finished) return;
+          finished = true;
+          window.clearInterval(trickleTimer);
+          renderProgress(100, statusText || 'Launching Studio...');
+          if (cardEl) {
+            cardEl.classList.add('is-ready');
+            window.setTimeout(() => {
+              cardEl.classList.add('is-closing');
+            }, 60);
+          }
+        };
+      })();
+    </script>
+  </body>
+</html>
