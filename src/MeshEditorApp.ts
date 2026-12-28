@@ -37,6 +37,8 @@ import {
   MeshEditorSettings,
   MeshEditorUITheme,
   ModelingPanelUIService,
+  OpenPBRMaterialModalOptions,
+  PBRMaterialEditorModalService,
   RecentFilesService,
   SceneOutlinerService,
   SETTINGS_STORAGE_KEY,
@@ -129,6 +131,13 @@ export class MeshEditorApp {
   private toastElement: HTMLElement;
   private toastIcon: HTMLElement;
   private toastText: HTMLElement;
+  private toastActions: HTMLElement | null = null;
+  private toastCopyBtn: HTMLButtonElement | null = null;
+  private toastCloseBtn: HTMLButtonElement | null = null;
+  private lastToastMessage: string = '';
+  private lastToastType: 'info' | 'success' | 'warning' | 'error' = 'info';
+  private toastCopyFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
+  private isToastHovered: boolean = false;
   private statusText: HTMLElement;
   private statusIndicator: HTMLElement;
   private statsMeshes: HTMLElement;
@@ -163,6 +172,7 @@ export class MeshEditorApp {
   public readonly modelingPanelsUI: ModelingPanelUIService = new ModelingPanelUIService(this as unknown as MeshEditorAppHost);
   public readonly mcpRelayService: MCPRelayService = new MCPRelayService(this as unknown as MeshEditorAppHost);
   public readonly recentFiles: RecentFilesService = new RecentFilesService(this as unknown as MeshEditorAppHost);
+  public readonly pbrMaterialModal: PBRMaterialEditorModalService = new PBRMaterialEditorModalService(this as unknown as MeshEditorAppHost);
 
   // Feature UI Services
   public readonly sculptUI: SculptUIService = new SculptUIService(this as unknown as MeshEditorAppHost);
@@ -313,6 +323,10 @@ export class MeshEditorApp {
     this.toastElement = this.getElement<HTMLElement>('toast')!;
     this.toastIcon = this.getElement<HTMLElement>('toastIcon')!;
     this.toastText = this.getElement<HTMLElement>('toastText')!;
+    this.toastActions = this.getElement<HTMLElement>('toastActions');
+    this.toastCopyBtn = this.getElement<HTMLButtonElement>('btnToastCopy');
+    this.toastCloseBtn = this.getElement<HTMLButtonElement>('btnToastClose');
+    this.initToastInteractions();
     this.statusText = this.getElement<HTMLElement>('statusText')!;
     this.statusIndicator = this.getElement<HTMLElement>('statusIndicator')!;
     this.statsMeshes = this.getElement<HTMLElement>('statsMeshes')!;
@@ -545,6 +559,7 @@ export class MeshEditorApp {
 
     // Attach AI Shader Studio project persistence hooks before any auto-load runs
     (this.getToolByName('shader_studio') as any)?.attachToHost?.(this);
+    (this.getToolByName('parametric_generator') as any)?.attachToHost?.(this);
 
     if (options.autoLoadUrl) {
       this.service.loadFromUrl(options.autoLoadUrl);
@@ -675,6 +690,10 @@ export class MeshEditorApp {
     if (this.toastTimerId) {
       clearTimeout(this.toastTimerId);
       this.toastTimerId = null;
+    }
+    if (this.toastCopyFeedbackTimer) {
+      clearTimeout(this.toastCopyFeedbackTimer);
+      this.toastCopyFeedbackTimer = null;
     }
     this.toolsMenu.dispose();
     this.recentFiles.dispose();
@@ -1653,6 +1672,21 @@ export class MeshEditorApp {
     this.exportAndScreenshot.closeExportDialog();
   }
 
+  /**
+   * Opens the reusable PBR Material Editor Modal for any Material instance, uniqueId, or material name
+   * (or creates a new PBR material in the scene library when `options.createIfMissing` is true).
+   */
+  public openMaterialEditorModal(
+    materialOrRef?: any,
+    options?: OpenPBRMaterialModalOptions
+  ): any {
+    return this.pbrMaterialModal.open(materialOrRef, options);
+  }
+
+  public closeMaterialEditorModal(commit: boolean = false): void {
+    this.pbrMaterialModal.close(commit);
+  }
+
   public openOptimizeActionDialog(): void {
     this.exportAndScreenshot.openOptimizeActionDialog();
   }
@@ -1747,6 +1781,7 @@ export class MeshEditorApp {
     // Deactivate any exclusive 3D tool and reset tool-level scene state
     this.deactivateOtherExclusiveTools(null);
     (this.getToolByName('shader_studio') as any)?.resetState?.(this);
+    (this.getToolByName('parametric_generator') as any)?.resetState?.(this);
     this.aiAgentUI.resetForNewScene();
 
     // Reset core 3D scene, history, camera, document state, and controllers
@@ -2065,11 +2100,129 @@ export class MeshEditorApp {
     }
   }
 
+  private initToastInteractions(): void {
+    if (!this.toastElement) return;
+
+    this.toastElement.addEventListener('mouseenter', () => {
+      if (this.lastToastType !== 'error') return;
+      this.isToastHovered = true;
+      if (this.toastTimerId) {
+        clearTimeout(this.toastTimerId);
+        this.toastTimerId = null;
+      }
+    });
+
+    this.toastElement.addEventListener('mouseleave', () => {
+      this.isToastHovered = false;
+      if (this.lastToastType === 'error' && this.toastElement.classList.contains('show')) {
+        this.scheduleToastHide(3500);
+      }
+    });
+
+    this.toastCopyBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const textToCopy = this.lastToastMessage || this.toastText?.textContent || '';
+      if (!textToCopy) return;
+      void this.copyToastErrorToClipboard(textToCopy);
+    });
+
+    this.toastCloseBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.hideToast();
+    });
+  }
+
+  private async copyToastErrorToClipboard(text: string): Promise<void> {
+    let copied = false;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+
+    if (!copied && typeof document !== 'undefined') {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', 'true');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        ta.style.pointerEvents = 'none';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        ta.remove();
+      } catch {
+        copied = false;
+      }
+    }
+
+    if (copied && this.toastCopyBtn) {
+      this.resetToastCopyButton(true);
+      if (this.toastCopyFeedbackTimer) {
+        clearTimeout(this.toastCopyFeedbackTimer);
+      }
+      this.toastCopyFeedbackTimer = setTimeout(() => {
+        this.toastCopyFeedbackTimer = null;
+        this.resetToastCopyButton(false);
+      }, 1800);
+    }
+  }
+
+  private resetToastCopyButton(copied: boolean): void {
+    if (!this.toastCopyBtn) return;
+    this.toastCopyBtn.classList.toggle('is-copied', copied);
+    this.toastCopyBtn.innerHTML = copied
+      ? '<i class="app-icon" data-lucide="check"></i><span>Copied</span>'
+      : '<i class="app-icon" data-lucide="copy"></i><span>Copy</span>';
+    renderEditorIcons(this.toastCopyBtn);
+  }
+
+  private scheduleToastHide(durationMs: number): void {
+    if (this.toastTimerId) {
+      clearTimeout(this.toastTimerId);
+    }
+    this.toastTimerId = setTimeout(() => {
+      this.toastTimerId = null;
+      if (this.isToastHovered && this.lastToastType === 'error') return;
+      this.toastElement?.classList.remove('show');
+    }, durationMs);
+  }
+
+  public hideToast(): void {
+    if (this.toastTimerId) {
+      clearTimeout(this.toastTimerId);
+      this.toastTimerId = null;
+    }
+    if (this.toastCopyFeedbackTimer) {
+      clearTimeout(this.toastCopyFeedbackTimer);
+      this.toastCopyFeedbackTimer = null;
+    }
+    this.isToastHovered = false;
+    this.toastElement?.classList.remove('show');
+  }
+
   public showToast(message: string, type: 'info' | 'success' | 'warning' | 'error' = 'info'): void {
     if (!this.toastText || !this.toastElement || this.isDisposed) return;
     const cleanMsg = message.replace(/^[\s\p{Emoji}\p{Extended_Pictographic}]+/u, '').trim();
+    this.lastToastMessage = cleanMsg;
+    this.lastToastType = type;
     this.toastText.textContent = cleanMsg;
     this.toastElement.className = `show ${type}`;
+    this.toastElement.setAttribute('role', type === 'error' ? 'alert' : 'status');
+    this.toastElement.setAttribute('aria-live', type === 'error' ? 'assertive' : 'polite');
+
+    const isError = type === 'error';
+    if (this.toastActions) {
+      this.toastActions.style.display = isError ? 'inline-flex' : 'none';
+      if (isError) {
+        this.resetToastCopyButton(false);
+        renderEditorIcons(this.toastActions);
+      }
+    }
 
     const iconMap: { [key: string]: string } = {
       info: 'info',
@@ -2082,13 +2235,8 @@ export class MeshEditorApp {
       renderEditorIcons(this.toastIcon);
     }
 
-    if (this.toastTimerId) {
-      clearTimeout(this.toastTimerId);
-    }
-    this.toastTimerId = setTimeout(() => {
-      this.toastTimerId = null;
-      this.toastElement.classList.remove('show');
-    }, 3200);
+    // Keep error toasts visible longer so users can read or copy the error message cleanly
+    this.scheduleToastHide(isError ? 12000 : 3200);
   }
 
   public setStatus(text: string, isBusy: boolean = false): void {

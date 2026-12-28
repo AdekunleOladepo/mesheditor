@@ -1,4 +1,6 @@
 import { BUILT_IN_AGENT_SKILLS } from '../builtInSkills';
+import { getPolygonBudgetPolicy } from '../ai/polygonBudgetPolicy';
+import { AIPolygonBudgetMode } from '../types';
 import {
   AssetPackPlan,
   AssetPackSlot,
@@ -15,6 +17,8 @@ export interface PlannerRequestInput {
   assetCount: number;
   hasGlobalImages: boolean;
   globalImageCount: number;
+  maxPolygons?: number;
+  polygonBudgetMode?: AIPolygonBudgetMode;
 }
 
 /**
@@ -83,6 +87,15 @@ export function buildAssetPackPlannerUserPrompt(input: PlannerRequestInput): str
     );
   }
 
+  if (typeof input.maxPolygons === 'number' && Number.isFinite(input.maxPolygons)) {
+    const maxPoly = Math.max(500, Math.round(input.maxPolygons));
+    const targetPoly = Math.round(maxPoly * 0.85);
+    const policy = getPolygonBudgetPolicy(input.polygonBudgetMode);
+    lines.push(
+      `\nPer-Asset Polygon Budget Ceiling: up to ${maxPoly.toLocaleString()} triangles PER INDIVIDUAL ASSET (target ~${targetPoly.toLocaleString()} tris; Enforcement: ${policy.label}). Set styleBible.detailBudget and asset complexity so EVERY individual asset stays comfortably within this per-asset polygon limit.`
+    );
+  }
+
   lines.push(
     `\nRespond with STRICT JSON only matching:\n` +
       `{\n` +
@@ -115,7 +128,8 @@ export function buildAssetPackPlannerUserPrompt(input: PlannerRequestInput): str
 export function parseAssetPackPlanResponse(
   rawText: string,
   expectedCount: number,
-  fallbackPackName: string = 'AI Asset Pack'
+  fallbackPackName: string = 'AI Asset Pack',
+  maxPolygons?: number
 ): AssetPackPlan {
   const jsonObj = extractJsonObject(rawText);
   if (!jsonObj || typeof jsonObj !== 'object') {
@@ -123,6 +137,10 @@ export function parseAssetPackPlanResponse(
   }
 
   const defaults = createDefaultStyleBible();
+  const defaultDetailBudget =
+    typeof maxPolygons === 'number' && Number.isFinite(maxPolygons)
+      ? `Up to ${Math.max(500, Math.round(maxPolygons)).toLocaleString()} triangles per asset (target ~${Math.round(Math.max(500, maxPolygons) * 0.85).toLocaleString()} tris) with proportional primary/secondary/tertiary detail and zero Z-fighting.`
+      : defaults.detailBudget;
   const rawBible = (jsonObj.styleBible || jsonObj.style_bible || {}) as Record<string, any>;
   const rawPalette = Array.isArray(rawBible.palette)
     ? rawBible.palette
@@ -141,8 +159,8 @@ export function parseAssetPackPlanResponse(
       String(rawBible.scaleGuidance || rawBible.scale_guidance || defaults.scaleGuidance).trim() ||
       defaults.scaleGuidance,
     detailBudget:
-      String(rawBible.detailBudget || rawBible.detail_budget || defaults.detailBudget).trim() ||
-      defaults.detailBudget,
+      String(rawBible.detailBudget || rawBible.detail_budget || defaultDetailBudget).trim() ||
+      defaultDetailBudget,
   };
 
   const rawAssets = Array.isArray(jsonObj.assets)
@@ -217,7 +235,8 @@ export function buildAssetWorkerSystemPrompt(): string {
     '5. 100% PBR ONLY: Always use `createPBRMaterial(...)`, `createFacadeMaterial(...)`, `createWaterMaterial(...)`, or `createPBRFromCanvas(...)`. Never use `StandardMaterial`.',
     '6. Keep all parts properly connected with slight seam overlap (`gap: -0.02` or `embed: 0.015`) — no floating disconnected pieces and no coplanar Z-fighting.',
     '7. Keep geometry faithful to the requested target dimensions and the shared Style Bible palette/materials.',
-    '8. End the script with a concise `return` summary string.',
+    '8. STRICT PER-ASSET POLYGON BUDGET: Keep THIS asset within `MAX_POLYGONS` (check `getRemainingPolyBudget()` before returning; aim for ~80–85% of `MAX_POLYGONS`). Avoid quadratic polygon traps: keep `CreateTorus` at `tessellation: 16–28`, repeated small spheres/rivets/beads at `segments: 6–8`, repeated `createTube` strands at `tessellation: 5–6`, and `createLathe` profiles concise (`16–36` points).',
+    '9. End the script with a concise `return` summary string.',
     '',
     '--- SCRIPT-FIRST BABYLON.JS REFERENCE ---',
     scriptFirstGuide,
@@ -231,18 +250,39 @@ export interface WorkerPromptParams {
   refinementHint?: string;
   globalImageCount: number;
   slotImageCount: number;
+  maxPolygons?: number;
+  polygonBudgetMode?: AIPolygonBudgetMode;
 }
 
 export function buildAssetWorkerUserPrompt(params: WorkerPromptParams): string {
-  const { packName, styleBible, slot, refinementHint, globalImageCount, slotImageCount } = params;
+  const {
+    packName,
+    styleBible,
+    slot,
+    refinementHint,
+    globalImageCount,
+    slotImageCount,
+    maxPolygons,
+    polygonBudgetMode,
+  } = params;
   const prefix = `${slot.nodeName}_`;
   const [w, h, d] = slot.targetSize;
+  const resolvedMaxPoly =
+    typeof maxPolygons === 'number' && Number.isFinite(maxPolygons)
+      ? Math.max(500, Math.round(maxPolygons))
+      : 25000;
+  const targetPlanPoly = Math.round(resolvedMaxPoly * 0.85);
+  const budgetPolicy = getPolygonBudgetPolicy(polygonBudgetMode);
 
   const lines: string[] = [
     `Asset Pack: ${packName}`,
     `Asset Name: ${slot.name} (${slot.category})`,
     `Unique Name Prefix (MANDATORY for all meshes & materials): const P = "${prefix}";`,
     `Target Dimensions (meters): Width(X) ≈ ${w.toFixed(2)}m, Height(Y) ≈ ${h.toFixed(2)}m, Depth(Z) ≈ ${d.toFixed(2)}m`,
+    '',
+    '=== PER-ASSET POLYGON BUDGET (MANDATORY) ===',
+    `Maximum Polygons (THIS ASSET ONLY): up to ${resolvedMaxPoly.toLocaleString()} triangles (plan for ~${targetPlanPoly.toLocaleString()} tris; Mode: ${budgetPolicy.label}).`,
+    'Give primary forms 50–65%, secondary parts 25–35%, and small details < 10–15%. Verify `getRemainingPolyBudget() >= 0` against `MAX_POLYGONS` before returning.',
     '',
     '=== SHARED STYLE BIBLE (FOLLOW STRICTLY FOR PACK CONSISTENCY) ===',
     `Style: ${styleBible.styleName}`,
@@ -280,6 +320,70 @@ export function buildAssetWorkerUserPrompt(params: WorkerPromptParams): string {
   );
 
   return lines.join('\n');
+}
+
+export interface AssetBudgetOptimizationPromptParams {
+  packName: string;
+  styleBible: AssetPackStyleBible;
+  slot: AssetPackSlot;
+  previousScript: string;
+  actualTriangles: number;
+  maxPolygons: number;
+  toleranceLimit: number;
+  polygonBudgetMode?: AIPolygonBudgetMode;
+  topOffenders: Array<{ name: string; triangles: number; sharePercent: number }>;
+}
+
+/**
+ * Builds a focused one-shot optimization prompt when an individual Asset Pack slot exceeds its polygon budget.
+ */
+export function buildAssetBudgetOptimizationPrompt(
+  params: AssetBudgetOptimizationPromptParams
+): string {
+  const {
+    packName,
+    styleBible,
+    slot,
+    previousScript,
+    actualTriangles,
+    maxPolygons,
+    toleranceLimit,
+    polygonBudgetMode,
+    topOffenders,
+  } = params;
+  const prefix = `${slot.nodeName}_`;
+  const ratio = Number((actualTriangles / Math.max(1, maxPolygons)).toFixed(2));
+  const policy = getPolygonBudgetPolicy(polygonBudgetMode);
+  const clippedScript =
+    previousScript.length > 20000
+      ? `${previousScript.slice(0, 20000)}\n// ... [truncated]`
+      : previousScript;
+
+  return [
+    `[PER-ASSET POLYGON BUDGET EXCEEDED — OPTIMIZATION REQUIRED]`,
+    `Asset Pack: ${packName}`,
+    `Asset Name: ${slot.name} (${slot.category})`,
+    `Unique Name Prefix (MANDATORY): const P = "${prefix}";`,
+    `Current Triangles: ${actualTriangles.toLocaleString()} tris (${ratio}x the ${maxPolygons.toLocaleString()} per-asset limit; Enforcement: ${policy.label}, tolerance ceiling: ${toleranceLimit.toLocaleString()} tris).`,
+    '',
+    'Top Polygon Consumers in This Asset:',
+    JSON.stringify(topOffenders, null, 2),
+    '',
+    'Style Bible Summary:',
+    `- Style: ${styleBible.styleName} (${styleBible.palette.join(', ')})`,
+    `- Target Dimensions: [${slot.targetSize.map((v) => v.toFixed(2)).join(', ')}]m`,
+    '',
+    'Instructions:',
+    `1. Rewrite the script below so this single asset stays strictly within ${maxPolygons.toLocaleString()} triangles (aim for ~${Math.round(maxPolygons * 0.85).toLocaleString()} tris) while preserving its exact silhouette, proportions, and PBR materials.`,
+    '2. Lower radial/profile tessellation on the heaviest meshes above (replace dense `CreateTorus` stacks with a single `createLathe` profile, lower small sphere/rivet `segments` to `6–8`, reduce `createTube` radial segments to `5–6`, or simplify dense profiles).',
+    '3. Do NOT touch other assets in the scene — build ONLY this asset at origin (centered X/Z = 0, grounded Y = 0, facing +Z) with prefix `P`.',
+    '4. Output ONLY one fenced ```javascript code block.',
+    '',
+    'Previous Over-Budget Script:',
+    '```javascript',
+    clippedScript,
+    '```',
+  ].join('\n');
 }
 
 /**

@@ -40,6 +40,14 @@ import { isGaussianSplatMesh } from '../../splatting/GaussianSplatUtils';
 import { createScriptPbrHelpers } from './babylonScriptPbrHelpers';
 import { createScriptGeometryHelpers } from './babylonScriptGeometryHelpers';
 import { parseColorToHex } from './babylonScriptValidation';
+import {
+  ParametricMaterialFallbackOptions,
+  resolveParametricMaterial,
+} from '../../parametric/ParametricMaterialHelper';
+import {
+  computeTessellationCaps,
+  getPolygonBudgetPolicy,
+} from '../../ai/polygonBudgetPolicy';
 
 function createFallback2DContext(): Record<string, any> {
   const noop = () => {};
@@ -232,7 +240,7 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
       code: {
         type: 'string',
         description:
-          'JavaScript function body (supports async/await; PBR-only). Scope includes Babylon classes (scene, service, BABYLON, MeshBuilder, Mesh, TransformNode, Vector2, Vector3, Color3, Color4, Quaternion, Matrix, Curve3, Path3D, Axis, Space, Angle, Tools, PolygonMeshBuilder, GlowLayer, PBRMaterial, MultiMaterial, Texture, DynamicTexture, VertexData, VertexBuffer, CSG, CSG2, earcut), PBR helpers (createPBRMaterial, createMaterial, createPBRFromCanvas, createFacadeMaterial, createWaterMaterial, await generatePBRTexture, paintVertexGradient, paintVertexRegions, applyWorldUV, autoUV), Geometry/Architecture/2D Profile helpers (createBeveledBox, bevelMesh, extrudeShape2D, roundedRect, circle, slot, filletPolygon, createWallWithOpenings, createSweptProfile, await createArch, await createStairs, await createColumn, await createRoof, await createMolding, createLathe, createTube, createLoft, solidifyMesh, facetExtrude, facetInset, facetArc, facetCutThrough, subdivideMesh, await createTextMesh, await placeDecal, await createHeightmap), Organic/Nature/Post helpers (await createSDFMesh, getHumanoidLandmarks, applyStandProud, subdSmooth, deformMesh, createTree, createFoliageCluster, createTerrainPatch, await retopologizeMesh, await uvUnwrap, await bakeTextures, await rigMesh, separateMesh), Layout/Scene/Boolean helpers (mergeMeshes, mirrorMesh, arrayAlongPath, radialArray, gridArray, scatterOnMesh, groundMesh, placeOnTop, placeRelative, placeOnSurface, getMesh, getBounds, await booleanOp, registerMesh, getPolyCount). Return a summary string or object.',
+          'JavaScript function body (supports async/await; PBR-only). Scope includes Babylon classes (scene, service, BABYLON, MeshBuilder, Mesh, TransformNode, Vector2, Vector3, Color3, Color4, Quaternion, Matrix, Curve3, Path3D, Axis, Space, Angle, Tools, PolygonMeshBuilder, GlowLayer, PBRMaterial, MultiMaterial, Texture, DynamicTexture, VertexData, VertexBuffer, CSG, CSG2, earcut), PBR helpers (createPBRMaterial, createMaterial, createPBRFromCanvas, createFacadeMaterial, createWaterMaterial, await generatePBRTexture, paintVertexGradient, paintVertexRegions, applyWorldUV, autoUV), Geometry/Architecture/2D Profile helpers (createBeveledBox, bevelMesh, extrudeShape2D, roundedRect, circle, slot, filletPolygon, createWallWithOpenings, createSweptProfile, await createArch, await createStairs, await createColumn, await createRoof, await createMolding, createLathe, createTube, createLoft, solidifyMesh, facetExtrude, facetInset, facetArc, facetCutThrough, subdivideMesh, await createTextMesh, await placeDecal, await createHeightmap), Organic/Nature/Post helpers (await createSDFMesh, getHumanoidLandmarks, applyStandProud, subdSmooth, deformMesh, createTree, createFoliageCluster, createTerrainPatch, await retopologizeMesh, await uvUnwrap, await bakeTextures, await rigMesh, separateMesh), Layout/Scene/Boolean helpers (mergeMeshes, mirrorMesh, arrayAlongPath, radialArray, gridArray, scatterOnMesh, groundMesh, placeOnTop, placeRelative, placeOnSurface, getMesh, getBounds, await booleanOp, registerMesh, getPolyCount, getRemainingPolyBudget, MAX_POLYGONS, POLYGON_BUDGET_MODE). Return a summary string or object.',
       },
     },
     required: ['code'],
@@ -596,7 +604,27 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
       }
     }
 
+    const maxPolygonsBudget =
+      typeof args.maxPolygonsOverride === 'number' && Number.isFinite(args.maxPolygonsOverride)
+        ? Math.max(500, Math.round(args.maxPolygonsOverride))
+        : (context.aiAgent?.config?.maxPolygons ?? 25000);
+    const budgetScope: 'scene' | 'new_meshes' =
+      args.budgetScope === 'new_meshes' ? 'new_meshes' : 'scene';
+    const budgetPolicy = getPolygonBudgetPolicy(context.aiAgent?.config?.polygonBudgetMode);
+    const tessCaps = computeTessellationCaps(maxPolygonsBudget, budgetPolicy);
+    const clampStats = new Map<string, { count: number; maxRequested: number; cap: number }>();
+    const recordClamp = (key: string, requested: number, cap: number) => {
+      const existing = clampStats.get(key);
+      if (existing) {
+        existing.count++;
+        if (requested > existing.maxRequested) existing.maxRequested = requested;
+      } else {
+        clampStats.set(key, { count: 1, maxRequested: requested, cap });
+      }
+    };
+
     // Scoped MeshBuilder proxy catching "radius" mistakes on diameter-only builders
+    // and applying budget-adaptive tessellation clamps in balanced/strict modes.
     const diameterOnlyRadiusMaps: Record<string, Array<[string, string]>> = {
       CreateSphere: [
         ['radius', 'diameter'],
@@ -613,24 +641,123 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
       CreateTorus: [['radius', 'diameter']],
     };
 
+    const clampedBuilders = new Set([
+      'CreateSphere',
+      'CreateHemisphere',
+      'CreateIcoSphere',
+      'CreateCylinder',
+      'CreateCapsule',
+      'CreateTorus',
+      'CreateTorusKnot',
+      'CreateLathe',
+      'CreateTube',
+    ]);
+
     const SafeMeshBuilder = new Proxy(MeshBuilder, {
       get(target, prop, receiver) {
         const orig = Reflect.get(target, prop, receiver);
-        if (typeof prop === 'string' && prop in diameterOnlyRadiusMaps && typeof orig === 'function') {
+        if (
+          typeof prop === 'string' &&
+          typeof orig === 'function' &&
+          (prop in diameterOnlyRadiusMaps || (budgetPolicy.clampTessellation && clampedBuilders.has(prop)))
+        ) {
           const mappings = diameterOnlyRadiusMaps[prop];
           return (name: string, options?: Record<string, any>, sc?: Scene) => {
             if (options && typeof options === 'object') {
               let patched: Record<string, any> | null = null;
-              for (const [badKey, goodKey] of mappings) {
-                if (typeof options[badKey] === 'number' && options[goodKey] === undefined) {
-                  if (!patched) patched = { ...options };
-                  const converted = options[badKey] * 2;
-                  patched[goodKey] = converted;
-                  pushWarning(
-                    `MeshBuilder.${prop}("${name}"): "${badKey}" is ignored by stock Babylon.js; converted to ${goodKey}=${Number(converted.toFixed(4))}. Use "${goodKey}".`
-                  );
+              const ensurePatched = () => {
+                if (!patched) patched = { ...options };
+                return patched;
+              };
+
+              if (mappings) {
+                for (const [badKey, goodKey] of mappings) {
+                  if (typeof options[badKey] === 'number' && options[goodKey] === undefined) {
+                    const p = ensurePatched();
+                    const converted = options[badKey] * 2;
+                    p[goodKey] = converted;
+                    pushWarning(
+                      `MeshBuilder.${prop}("${name}"): "${badKey}" is ignored by stock Babylon.js; converted to ${goodKey}=${Number(converted.toFixed(4))}. Use "${goodKey}".`
+                    );
+                  }
                 }
               }
+
+              if (budgetPolicy.clampTessellation) {
+                const eff = patched || options;
+                if (prop === 'CreateTorus') {
+                  if (typeof eff.tessellation === 'number' && eff.tessellation > tessCaps.torusTessellation) {
+                    recordClamp('CreateTorus', eff.tessellation, tessCaps.torusTessellation);
+                    ensurePatched().tessellation = tessCaps.torusTessellation;
+                  }
+                } else if (prop === 'CreateTorusKnot') {
+                  if (
+                    typeof eff.radialSegments === 'number' &&
+                    eff.radialSegments > tessCaps.torusKnotRadialSegments
+                  ) {
+                    recordClamp('CreateTorusKnot(radial)', eff.radialSegments, tessCaps.torusKnotRadialSegments);
+                    ensurePatched().radialSegments = tessCaps.torusKnotRadialSegments;
+                  }
+                  if (
+                    typeof eff.tubularSegments === 'number' &&
+                    eff.tubularSegments > tessCaps.torusKnotTubularSegments
+                  ) {
+                    recordClamp('CreateTorusKnot(tubular)', eff.tubularSegments, tessCaps.torusKnotTubularSegments);
+                    ensurePatched().tubularSegments = tessCaps.torusKnotTubularSegments;
+                  }
+                } else if (prop === 'CreateSphere' || prop === 'CreateHemisphere') {
+                  const dims = [eff.diameter, eff.diameterX, eff.diameterY, eff.diameterZ].filter(
+                    (v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0
+                  );
+                  const effDiameter = dims.length > 0 ? Math.max(...dims) : 1;
+                  const isSmall = effDiameter <= 0.14;
+                  const cap = isSmall ? tessCaps.smallSphereSegments : tessCaps.sphereSegments;
+                  const requested = typeof eff.segments === 'number' ? eff.segments : 32;
+                  if (requested > cap && (isSmall || typeof eff.segments === 'number')) {
+                    recordClamp(isSmall ? `${prop}(small)` : prop, requested, cap);
+                    ensurePatched().segments = cap;
+                  }
+                } else if (prop === 'CreateIcoSphere') {
+                  const dims = [eff.radius, eff.radiusX, eff.radiusY, eff.radiusZ].filter(
+                    (v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0
+                  );
+                  const effRadius = dims.length > 0 ? Math.max(...dims) : 1;
+                  const isSmall = effRadius <= 0.08;
+                  const cap = isSmall ? tessCaps.smallIcoSphereSubdivisions : tessCaps.icoSphereSubdivisions;
+                  const requested = typeof eff.subdivisions === 'number' ? eff.subdivisions : 4;
+                  if (requested > cap && (isSmall || typeof eff.subdivisions === 'number')) {
+                    recordClamp(isSmall ? 'CreateIcoSphere(small)' : 'CreateIcoSphere', requested, cap);
+                    ensurePatched().subdivisions = cap;
+                  }
+                } else if (prop === 'CreateCylinder' || prop === 'CreateCapsule') {
+                  const dims =
+                    prop === 'CreateCapsule'
+                      ? [typeof eff.radius === 'number' ? eff.radius * 2 : undefined]
+                      : [eff.diameter, eff.diameterTop, eff.diameterBottom];
+                  const validDims = dims.filter(
+                    (v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0
+                  );
+                  const effDiameter = validDims.length > 0 ? Math.max(...validDims) : 1;
+                  const isSmall = effDiameter <= 0.14;
+                  const cap = isSmall ? tessCaps.smallCylinderTessellation : tessCaps.cylinderTessellation;
+                  const requested = typeof eff.tessellation === 'number' ? eff.tessellation : 24;
+                  if (requested > cap && (isSmall || typeof eff.tessellation === 'number')) {
+                    recordClamp(isSmall ? `${prop}(small)` : prop, requested, cap);
+                    ensurePatched().tessellation = cap;
+                  }
+                } else if (prop === 'CreateLathe') {
+                  if (typeof eff.tessellation === 'number' && eff.tessellation > tessCaps.latheTessellation) {
+                    recordClamp('CreateLathe', eff.tessellation, tessCaps.latheTessellation);
+                    ensurePatched().tessellation = tessCaps.latheTessellation;
+                  }
+                } else if (prop === 'CreateTube') {
+                  if (typeof eff.tessellation === 'number' && eff.tessellation > tessCaps.tubeTessellation) {
+                    recordClamp('CreateTube', eff.tessellation, tessCaps.tubeTessellation);
+                    ensurePatched().tessellation = tessCaps.tubeTessellation;
+                  }
+                }
+              }
+
               return orig.call(target, name, patched || options, sc);
             }
             return orig.call(target, name, options, sc);
@@ -717,6 +844,8 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
       // PBR material & surface helpers
       ['createMaterial', pbrHelpers.createMaterial],
       ['createPBRMaterial', pbrHelpers.createPBRMaterial],
+      ['resolveMaterial', (ref: unknown, fallback?: ParametricMaterialFallbackOptions) =>
+        resolveParametricMaterial(context.service, ref, fallback)],
       ['createPBRFromCanvas', pbrHelpers.createPBRFromCanvas],
       ['createFacadeMaterial', pbrHelpers.createFacadeMaterial],
       ['createWaterMaterial', pbrHelpers.createWaterMaterial],
@@ -779,6 +908,29 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
       ['placeOnSurface', geomHelpers.placeOnSurface],
       ['autoUV', geomHelpers.autoUV],
       ['getPolyCount', geomHelpers.getPolyCount],
+      [
+        'getRemainingPolyBudget',
+        () => {
+          if (budgetScope === 'new_meshes') {
+            let newTris = 0;
+            for (const m of context.service.scene.meshes) {
+              if (
+                !meshesBefore.has(m) &&
+                m instanceof Mesh &&
+                !m.isDisposed() &&
+                !context.service.isEditorHelper(m) &&
+                !isGaussianSplatMesh(m)
+              ) {
+                newTris += Math.floor(m.getTotalIndices() / 3);
+              }
+            }
+            return maxPolygonsBudget - newTris;
+          }
+          return maxPolygonsBudget - geomHelpers.getPolyCount();
+        },
+      ],
+      ['MAX_POLYGONS', maxPolygonsBudget],
+      ['POLYGON_BUDGET_MODE', budgetPolicy.mode],
       ['booleanOp', booleanOp],
     ];
 
@@ -854,19 +1006,30 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
     // Remove any disposed meshes from importedMeshes
     context.service.importedMeshes = context.service.importedMeshes.filter((m) => !m.isDisposed());
 
-    // Compute scene polygon telemetry, combined world bounds, per-part bounds, and sanity warnings
+    // Compute scene (or per-asset new_meshes) polygon telemetry, combined world bounds, per-part bounds, and sanity warnings
     const activeSceneMeshes = context.service.importedMeshes.filter(
       (m) => !m.isDisposed() && m.isEnabled() && !context.service.isEditorHelper(m)
     );
-    const meshPolyStats = activeSceneMeshes
+    const budgetMeshes = budgetScope === 'new_meshes' ? newActiveMeshes : activeSceneMeshes;
+    const meshPolyStats = budgetMeshes
       .map((m) => ({
         name: m.name,
         triangles: isGaussianSplatMesh(m) ? 0 : Math.floor(m.getTotalIndices() / 3),
       }))
       .sort((a, b) => b.triangles - a.triangles);
     const totalTriangles = meshPolyStats.reduce((sum, item) => sum + item.triangles, 0);
-    const maxPolygons = context.aiAgent?.config?.maxPolygons ?? 25000;
+    const maxPolygons = maxPolygonsBudget;
+    const budgetRatio = Number((totalTriangles / Math.max(1, maxPolygons)).toFixed(2));
     const budgetStatus = totalTriangles > maxPolygons ? 'exceeds_maximum' : 'within_budget';
+
+    if (clampStats.size > 0) {
+      const clampParts = Array.from(clampStats.entries()).map(
+        ([k, v]) => `${k} ×${v.count} (${v.maxRequested} -> ${v.cap})`
+      );
+      pushWarning(
+        `Polygon budget tessellation clamp (${budgetPolicy.mode}, ${maxPolygons.toLocaleString()} tris): ${clampParts.join(', ')}.`
+      );
+    }
 
     const meshBoundsMap = new Map<
       number,
@@ -969,9 +1132,12 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
       );
     }
     if (budgetStatus === 'exceeds_maximum') {
-      const topMesh = meshPolyStats[0];
+      const topSummary = meshPolyStats
+        .slice(0, 3)
+        .map((m) => `"${m.name}" (${m.triangles.toLocaleString()} tris)`)
+        .join(', ');
       pushWarning(
-        `Polygon budget exceeded (${totalTriangles} > ${maxPolygons} tris${topMesh ? `; heaviest: "${topMesh.name}" with ${topMesh.triangles} tris` : ''}).`
+        `Polygon budget exceeded (${totalTriangles.toLocaleString()} > ${maxPolygons.toLocaleString()} tris, ${budgetRatio}x budget${topSummary ? `; heaviest: ${topSummary}` : ''}). Reduce tessellation on the heaviest mesh(es) or call retopologizeMesh(...) to stay within MAX_POLYGONS.`
       );
     }
     if (sceneBounds) {
@@ -996,6 +1162,38 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
       }
     }
 
+    const sanitizeReturnValue = (val: any, seen = new WeakSet<object>(), depth = 0): any => {
+      if (val === undefined || val === null) return val;
+      const t = typeof val;
+      if (t === 'string' || t === 'number' || t === 'boolean') return val;
+      if (t === 'bigint') return val.toString();
+      if (t === 'function' || t === 'symbol') return undefined;
+      if (depth > 4) return '[Object]';
+      if (typeof val === 'object') {
+        if (seen.has(val)) return '[Circular]';
+        // Summarize Babylon.js Scene/Node/Mesh/Material instances cleanly instead of traversing internal graphs
+        if (typeof (val as any).getClassName === 'function') {
+          const cls = String((val as any).getClassName());
+          const objName = typeof (val as any).name === 'string' ? (val as any).name : undefined;
+          return objName ? `${cls}(${objName})` : cls;
+        }
+        seen.add(val);
+        if (Array.isArray(val)) {
+          return val.slice(0, 50).map((item) => sanitizeReturnValue(item, seen, depth + 1));
+        }
+        const out: Record<string, any> = {};
+        for (const [k, v] of Object.entries(val).slice(0, 50)) {
+          if (k.startsWith('_')) continue;
+          const sanitized = sanitizeReturnValue(v, seen, depth + 1);
+          if (sanitized !== undefined) out[k] = sanitized;
+        }
+        return out;
+      }
+      return String(val);
+    };
+
+    const safeResult = returnVal !== undefined ? sanitizeReturnValue(returnVal) : undefined;
+
     return JSON.stringify({
       status: 'ok',
       scriptRunId,
@@ -1008,11 +1206,16 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
       ...(parts.length > 0 ? { parts } : {}),
       totalTriangles,
       maxPolygons,
+      polygonBudgetMode: budgetPolicy.mode,
+      budgetRatio,
       budgetStatus,
-      heaviestMeshes: meshPolyStats.slice(0, 3),
+      heaviestMeshes: meshPolyStats.slice(0, 5).map((m) => ({
+        ...m,
+        sharePercent: totalTriangles > 0 ? Number(((m.triangles / totalTriangles) * 100).toFixed(1)) : 0,
+      })),
       ...(sceneBounds ? { sceneBounds } : {}),
       ...(runtimeWarnings.length > 0 ? { warnings: runtimeWarnings } : {}),
-      result: returnVal !== undefined ? returnVal : undefined,
+      result: safeResult,
     });
   }
 }

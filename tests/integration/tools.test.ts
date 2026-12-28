@@ -103,11 +103,12 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
   });
 
   describe('2. ToolRegistry Management', () => {
-    it('initializes default registry with all 58 built-in modeling tools', () => {
+    it('initializes default registry with all 59 built-in modeling tools', () => {
       const registry = createDefaultToolRegistry();
       const allTools = registry.getAll();
 
-      expect(allTools.length).toBe(58);
+      expect(allTools.length).toBe(59);
+      expect(registry.has('modeler_game_readiness_audit')).toBe(true);
       expect(registry.has('modeler_keyframe_animate')).toBe(true);
       expect(registry.has('modeler_character_animate')).toBe(true);
       expect(registry.has('modeler_create_node_geometry')).toBe(true);
@@ -164,7 +165,7 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
       expect(registry.has('modeler_create_heightmap')).toBe(true);
 
       const openAiDefs = registry.getOpenAITools();
-      expect(openAiDefs.length).toBe(58);
+      expect(openAiDefs.length).toBe(59);
       expect(openAiDefs.every((d) => d.type === 'function' && typeof d.function.name === 'string')).toBe(true);
     });
 
@@ -281,9 +282,9 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
   });
 
   describe('4. Tool Abstraction, In-App Help Guides & Dialog Wiring', () => {
-    it('provides unified ToolInterface metadata and comprehensive English help text for all 28 editor tools', () => {
+    it('provides unified ToolInterface metadata and comprehensive English help text for all 30 editor tools', () => {
       const editorTools = getBuiltinEditorTools();
-      expect(editorTools.length).toBe(28);
+      expect(editorTools.length).toBe(30);
 
       const requiredTools = [
         'scene_outliner',
@@ -298,7 +299,9 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
         'path_extrusion',
         'ai_agent',
         'asset_pack',
+        'parametric_generator',
         'mesh_properties',
+        'game_readiness',
         'material_uv',
         'scene_environment',
         'animation_player',
@@ -460,7 +463,7 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
 
     it('instantiates all decentralized editor tool classes with self-contained configurations and help guides', () => {
       const tools = createBuiltinEditorTools();
-      expect(tools.length).toBe(28);
+      expect(tools.length).toBe(30);
 
       const heightmapTool = new HeightmapEditorTool();
       expect(heightmapTool.name).toBe('heightmap_terrain');
@@ -651,7 +654,7 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
       });
 
       const expectedByCategory: Record<string, string[]> = {
-        Generic: ['Scene Objects', 'Mesh Properties', 'Scene & Environment'],
+        Generic: ['Scene Objects', 'Mesh Properties', 'AI Game-Readiness Review', 'Scene & Environment'],
         Materials: [
           '3D Texture Painter',
           'AI Shader Studio',
@@ -664,6 +667,7 @@ describe('Modular Tools Architecture (ToolInterface, AbstractTool, ToolRegistry)
         Creation: [
           'AI Mesh Agent',
           'AI Asset Pack',
+          'AI Parametric Generator',
           'Create Mesh',
           'Facet & Vertex Editor',
           'Figure Sculpt & Retopo',

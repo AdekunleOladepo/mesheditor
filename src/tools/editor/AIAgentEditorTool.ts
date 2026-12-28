@@ -28,6 +28,7 @@ export class AIAgentEditorTool extends AbstractEditorTool {
   <li><strong>Mesh Update:</strong> Select an existing mesh in the viewport and ask the AI to modify it (e.g. <em>"Scale this mesh by 1.5 and change material to gold"</em>).</li>
   <li><strong>Speech-to-Text:</strong> Click the microphone icon to speak your modeling instructions hands-free.</li>
   <li><strong>Viewport Capture:</strong> Click the camera icon to send a screenshot of your active 3D view to the AI for visual feedback and adjustments.</li>
+  <li><strong>Circle-to-Edit:</strong> Click the pencil icon to sketch circles, boxes, or arrows directly over the 3D viewport. The editor raycasts your annotations into 3D world space (meshes, coordinates, surface normals) and sends the annotated screenshot + spatial context to the AI Agent.</li>
   <li><strong>Multi-Protocol LLM Support:</strong> Connects natively to Anthropic Claude (Messages API with Prompt Caching &amp; direct browser CORS), Google Gemini Native API, OpenAI Chat &amp; Responses APIs, Ollama Native (with custom context window), Azure OpenAI, OpenRouter, DeepSeek, Mistral, Groq, xAI, LM Studio, oMLX, llama.cpp, vLLM, and local CLI bridges.</li>
 </ul>
 
@@ -44,6 +45,18 @@ export class AIAgentEditorTool extends AbstractEditorTool {
   public isActive(app: any): boolean {
     const dlg = app?.getElement?.('dialog-ai-agent');
     return !!(dlg && dlg.style.display !== 'none');
+  }
+
+  public onMinimize(app: any): void {
+    app?.aiAgentUI?.circleToEdit?.deactivate?.();
+  }
+
+  public onClose(app: any): void {
+    app?.aiAgentUI?.circleToEdit?.deactivate?.();
+  }
+
+  public onDeactivate(app: any): void {
+    app?.aiAgentUI?.circleToEdit?.deactivate?.();
   }
 }
 

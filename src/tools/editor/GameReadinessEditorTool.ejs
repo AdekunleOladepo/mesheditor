@@ -1,0 +1,98 @@
+<div id="dialog-game-readiness" class="floating-dialog" style="top: 90px; left: 370px; width: 410px; display: none">
+  <div class="dialog-header">
+    <span class="dialog-title"><i class="app-icon" data-lucide="shield-check"></i> AI Game-Readiness Review</span>
+    <div class="dialog-actions">
+      <button class="dialog-btn btn-help" title="Help &amp; Tool Guide" aria-label="Help"><i class="app-icon" data-lucide="help-circle"></i></button>
+      <button class="dialog-btn btn-min" title="Minimize" aria-label="Minimize"><i class="app-icon" data-lucide="minus"></i></button>
+      <button class="dialog-btn btn-close" title="Close" aria-label="Close"><i class="app-icon" data-lucide="x"></i></button>
+    </div>
+  </div>
+
+  <div class="dialog-body tool-dialog-body game-readiness-body" id="gameReadinessDialogBody">
+    <!-- Target Platform Profile Selector -->
+    <div class="tool-control-group">
+      <label class="tool-label" for="gameReadinessProfileSelect">Target Engine / Platform Budget</label>
+      <div class="tool-row">
+        <select id="gameReadinessProfileSelect" class="tool-select" style="flex: 1 1 0; min-width: 0;">
+          <option value="mobile_web">Mobile / WebGL (15k tris, 4 calls, 1024px)</option>
+          <option value="indie_pc" selected>Indie PC — Unity / Godot (50k tris, 12 calls, 2048px)</option>
+          <option value="aaa_hero">PC / Console Hero (120k tris, 24 calls, 4096px)</option>
+          <option value="vr_xr">VR / WebXR — Quest (20k tris, 4 calls, 1024px)</option>
+          <option value="roblox_ugc">UGC / Avatar Prop (10k tris, 2 calls, 1024px)</option>
+        </select>
+        <button type="button" id="btnGameReadinessRefresh" class="tool-action-btn" title="Re-run Game-Readiness Audit" aria-label="Re-run Audit">
+          <i class="app-icon" data-lucide="refresh-cw"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- Scorecard Hero -->
+    <div class="gr-scorecard" id="gameReadinessScorecard">
+      <div class="gr-grade-badge grade-neutral" id="gameReadinessGradeBadge">—</div>
+      <div class="gr-score-meta">
+        <div class="gr-score-title-row">
+          <strong id="gameReadinessScoreText">Not Audited</strong>
+          <span class="gr-engine-hint" id="gameReadinessEngineHint">Godot 4 / Unity URP</span>
+        </div>
+        <div class="gr-kpi-grid" id="gameReadinessKpiGrid">
+          <span class="gr-kpi-pill" id="grKpiTris">0 tris</span>
+          <span class="gr-kpi-pill" id="grKpiCalls">0 calls</span>
+          <span class="gr-kpi-pill" id="grKpiVram">0 MB VRAM</span>
+          <span class="gr-kpi-pill" id="grKpiBounds">0×0×0m</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Primary Actions -->
+    <div class="tool-row">
+      <button type="button" id="btnGameReadinessFixAll" class="tool-btn tool-btn-secondary tool-btn-flex" title="Run all safe automated geometry, UV, pivot, and texture fixes">
+        <i class="app-icon" data-lucide="wrench"></i><span>Fix Safe Issues</span>
+      </button>
+      <button type="button" id="btnGameReadinessAIReview" class="tool-btn tool-btn-primary tool-btn-flex" title="Send metrics + 4-view render to AI for visual &amp; technical asset critique">
+        <i class="app-icon" data-lucide="sparkles"></i><span>AI Visual Review</span>
+      </button>
+      <button type="button" id="btnGameReadinessStopAI" class="tool-action-btn btn-danger" style="display: none;" title="Cancel AI Review" aria-label="Cancel AI Review">
+        <i class="app-icon" data-lucide="square"></i>
+      </button>
+    </div>
+
+    <!-- Optional AI Review Context -->
+    <details class="gr-ai-options-details">
+      <summary class="gr-ai-options-summary">
+        <i class="app-icon" data-lucide="settings"></i> AI Review Options
+      </summary>
+      <div class="gr-ai-options-body">
+        <label class="gr-checkbox-row">
+          <input type="checkbox" id="gameReadinessUseVisionCheck" checked />
+          <span>Include 4-angle + wireframe render for visual critique</span>
+        </label>
+        <input
+          type="text"
+          id="gameReadinessNotesInput"
+          class="tool-input"
+          style="width: 100%;"
+          placeholder="Optional goal (e.g. 'Third-person RPG weapon prop for Godot 4')..."
+        />
+      </div>
+    </details>
+
+    <!-- AI Critique Results Card (Hidden until AI Review runs) -->
+    <div id="gameReadinessAICard" class="gr-ai-card" style="display: none;">
+      <div class="gr-ai-card-header">
+        <span><i class="app-icon" data-lucide="bot"></i> AI Technical Art Critique</span>
+        <span id="gameReadinessAIBadge" class="gr-kpi-pill">Vision</span>
+      </div>
+      <div id="gameReadinessAIVerdict" class="gr-ai-verdict"></div>
+      <div id="gameReadinessAIStrengths" class="gr-ai-list"></div>
+      <div id="gameReadinessAIIssues" class="gr-ai-issues"></div>
+      <div id="gameReadinessAITips" class="gr-ai-tips"></div>
+    </div>
+
+    <!-- Deterministic Checklist -->
+    <div class="gr-section-label">
+      <span>Preflight Checks</span>
+      <span id="gameReadinessCheckSummary" class="tool-sublabel"></span>
+    </div>
+    <div id="gameReadinessChecksList" class="gr-checks-list"></div>
+  </div>
+</div>

@@ -1,0 +1,191 @@
+<div id="dialog-parametric-generator" class="floating-dialog" style="top: 90px; left: 360px; width: 390px; display: none">
+  <div class="dialog-header">
+    <span class="dialog-title"><i class="app-icon" data-lucide="sliders-horizontal"></i> AI Parametric Generator</span>
+    <div class="dialog-actions">
+      <button class="dialog-btn btn-help" title="Help &amp; Tool Guide" aria-label="Help"><i class="app-icon" data-lucide="help-circle"></i></button>
+      <button class="dialog-btn btn-min" title="Minimize" aria-label="Minimize"><i class="app-icon" data-lucide="minus"></i></button>
+      <button class="dialog-btn btn-close" title="Close" aria-label="Close"><i class="app-icon" data-lucide="x"></i></button>
+    </div>
+  </div>
+
+  <!-- Slim animated progress track while AI is generating/refining -->
+  <div id="parametricProgressTrack" class="parametric-progress-track" style="display: none;">
+    <div class="parametric-progress-fill"></div>
+  </div>
+
+  <!-- Provider Context Bar -->
+  <div class="parametric-top-bar">
+    <div class="ai-endpoint-summary parametric-provider-bar">
+      <span class="ai-endpoint-dot" id="parametricEndpointDot"></span>
+      <span id="parametricEndpointText" class="parametric-endpoint-text">Prompt-to-Sliders Blueprint</span>
+      <button type="button" class="ai-link-btn" id="btnParametricOpenSettings" title="Open AI Provider Settings" aria-label="AI Settings">
+        <i class="app-icon" data-lucide="settings"></i>
+      </button>
+    </div>
+  </div>
+
+  <!-- Shared Section Tabs -->
+  <div class="tool-tabs" role="tablist" aria-label="Parametric Generator Sections">
+    <button
+      type="button"
+      id="parametricTabGenerate"
+      class="tool-tab active"
+      role="tab"
+      data-parametric-tab="generate"
+      aria-selected="true"
+    >
+      <span class="tool-tab-label">1. Blueprint</span>
+    </button>
+    <button
+      type="button"
+      id="parametricTabSliders"
+      class="tool-tab"
+      role="tab"
+      data-parametric-tab="sliders"
+      aria-selected="false"
+    >
+      <span class="tool-tab-label">2. Live Sliders</span>
+      <span id="parametricParamCountBadge" class="tool-tab-badge">0</span>
+    </button>
+  </div>
+
+  <div class="dialog-body tool-dialog-body parametric-body" id="parametricDialogBody">
+    <!-- =============================================================== -->
+    <!-- TAB 1: BLUEPRINT PROMPT & STARTERS                              -->
+    <!-- =============================================================== -->
+    <div id="parametricPaneGenerate" class="parametric-pane" role="tabpanel" aria-labelledby="parametricTabGenerate">
+      <div class="tool-control-group">
+        <label class="tool-label" for="parametricStarterSelect">Built-in Offline Starters</label>
+        <div class="tool-row">
+          <select id="parametricStarterSelect" class="tool-select" style="flex: 1 1 0; min-width: 0;">
+            <option value="">Choose a starter generator...</option>
+          </select>
+          <button type="button" id="btnParametricLoadStarter" class="tool-btn tool-btn-secondary" title="Load &amp; build selected starter blueprint">
+            <i class="app-icon" data-lucide="play"></i><span>Load</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="tool-control-group">
+        <label class="tool-label" for="parametricPromptInput">Describe Parametric Generator</label>
+        <textarea
+          id="parametricPromptInput"
+          class="tool-input parametric-textarea"
+          rows="4"
+          placeholder="Describe a reusable 3D generator (e.g. 'A modular wooden bridge with sliders for length, arch height, plank count, and wood color')... Paste images with Cmd+V / Ctrl+V. Press ⬆ and ⬇ to cycle prompt history."
+        ></textarea>
+      </div>
+
+      <div class="tool-control-group">
+        <div class="tool-row tool-row-between">
+          <div class="tool-row">
+            <button type="button" id="btnParametricAttachImage" class="tool-btn tool-btn-secondary tool-btn-sm" title="Attach reference images (or paste with Cmd+V / Ctrl+V)">
+              <i class="app-icon" data-lucide="image"></i><span>Reference Images</span>
+            </button>
+            <button type="button" id="btnParametricClearImage" class="tool-btn tool-btn-secondary tool-btn-sm" style="display: none;" title="Clear all reference images">
+              <i class="app-icon" data-lucide="x"></i><span>Clear</span>
+            </button>
+          </div>
+          <span class="tool-sublabel">Cmd+V / Drop</span>
+          <input type="file" id="parametricImageInput" accept="image/*" multiple style="display: none;" />
+        </div>
+        <div id="parametricImagesStrip" class="parametric-thumb-strip" style="display: none;"></div>
+      </div>
+
+      <div class="tool-row">
+        <button type="button" id="btnParametricGenerateAI" class="tool-btn tool-btn-primary tool-btn-flex">
+          <span id="parametricGenerateBtnIcon"><i class="app-icon" data-lucide="sparkles"></i></span>
+          <span id="parametricGenerateBtnLabel">Generate Blueprint</span>
+        </button>
+        <button type="button" id="btnParametricRefineAI" class="tool-btn tool-btn-secondary" style="display: none;" title="Modify the currently loaded blueprint using the prompt above">
+          <i class="app-icon" data-lucide="wand-2"></i><span>Refine</span>
+        </button>
+        <button type="button" id="btnParametricStopAI" class="tool-btn tool-btn-secondary btn-danger" style="display: none;" title="Cancel AI blueprint generation">
+          <i class="app-icon" data-lucide="square"></i><span>Stop</span>
+        </button>
+      </div>
+
+      <!-- Live Working Spinner Banner (shown while AI is generating/refining) -->
+      <div id="parametricWorkingBanner" class="parametric-working-banner" style="display: none;" role="status" aria-live="polite">
+        <div class="parametric-working-row">
+          <span class="parametric-working-title">
+            <i class="app-icon parametric-spin" data-lucide="loader-2"></i>
+            <span id="parametricWorkingHeadline">Generating parametric blueprint...</span>
+          </span>
+          <span id="parametricWorkingTimer" class="parametric-working-timer">0:00</span>
+        </div>
+        <div id="parametricWorkingDetail" class="tool-sublabel">Waiting for AI model response...</div>
+      </div>
+
+      <div class="tool-row parametric-divider-row">
+        <button type="button" id="btnParametricImportJson" class="tool-btn tool-btn-secondary tool-btn-flex" title="Import a saved .parametric.json blueprint">
+          <i class="app-icon" data-lucide="upload"></i><span>Import JSON</span>
+        </button>
+        <button type="button" id="btnParametricExportJson" class="tool-btn tool-btn-secondary tool-btn-flex" title="Export active blueprint as .parametric.json" disabled>
+          <i class="app-icon" data-lucide="download"></i><span>Export JSON</span>
+        </button>
+        <input type="file" id="parametricJsonFileInput" accept=".json,application/json" style="display: none;" />
+      </div>
+
+      <div id="parametricStatusBox" class="tool-help-box">
+        Generate a reusable parametric script with AI or pick an offline starter above to customize models in real time with zero extra LLM tokens.
+      </div>
+    </div>
+
+    <!-- =============================================================== -->
+    <!-- TAB 2: LIVE SLIDERS, PRESETS, VARIANT STAMPING & CODE           -->
+    <!-- =============================================================== -->
+    <div id="parametricPaneSliders" class="parametric-pane" role="tabpanel" aria-labelledby="parametricTabSliders" hidden>
+      <div id="parametricEmptyState" class="tool-help-box">
+        No blueprint loaded yet. Load an offline starter or generate one with AI in Tab 1.
+      </div>
+
+      <div id="parametricActiveContent" class="parametric-active-content" style="display: none;">
+        <div class="parametric-active-header">
+          <div class="parametric-active-title-row">
+            <strong id="parametricActiveName" class="parametric-active-name">Untitled Blueprint</strong>
+            <span id="parametricBuildStats" class="parametric-stats-pill">—</span>
+          </div>
+          <div id="parametricActiveDesc" class="tool-sublabel"></div>
+        </div>
+
+        <!-- Preset Variant Chips -->
+        <div id="parametricPresetsRow" class="parametric-presets-row" style="display: none;"></div>
+
+        <!-- Dynamic Controls List -->
+        <div id="parametricControlsContainer" class="parametric-controls-list"></div>
+
+        <!-- Action Bar -->
+        <div class="parametric-actions-grid">
+          <button type="button" id="btnParametricRandomize" class="tool-btn tool-btn-secondary" title="Randomize parameter values within safe ranges">
+            <i class="app-icon" data-lucide="shuffle"></i><span>Randomize</span>
+          </button>
+          <button type="button" id="btnParametricReset" class="tool-btn tool-btn-secondary" title="Reset all sliders to blueprint defaults">
+            <i class="app-icon" data-lucide="rotate-ccw"></i><span>Reset</span>
+          </button>
+          <button type="button" id="btnParametricStampVariant" class="tool-btn tool-btn-primary" title="Stamp an independent static copy next to the live asset so you can dial in another variation">
+            <i class="app-icon" data-lucide="copy-plus"></i><span>Stamp Variant</span>
+          </button>
+          <button type="button" id="btnParametricBake" class="tool-btn tool-btn-secondary" title="Detach from live sliders and keep as a static scene group">
+            <i class="app-icon" data-lucide="check"></i><span>Bake Static</span>
+          </button>
+        </div>
+
+        <!-- Collapsible Script Inspector / Editor -->
+        <details class="parametric-code-details">
+          <summary class="parametric-code-summary">
+            <i class="app-icon" data-lucide="code"></i> Edit Generator Script
+          </summary>
+          <div class="tool-control-group" style="margin-top: 6px;">
+            <textarea id="parametricCodeEditor" class="tool-input parametric-code-textarea" rows="8" spellcheck="false"></textarea>
+            <div class="tool-row" style="justify-content: flex-end;">
+              <button type="button" id="btnParametricApplyCode" class="tool-btn tool-btn-primary">
+                <i class="app-icon" data-lucide="play"></i><span>Apply Script &amp; Rebuild</span>
+              </button>
+            </div>
+          </div>
+        </details>
+      </div>
+    </div>
+  </div>
+</div>

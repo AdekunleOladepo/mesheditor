@@ -71,6 +71,8 @@
           <a href="#llm-capabilities" class="subnav-pill">LLM-Powered Features</a>
           <a href="#ai-copilot" class="subnav-pill">Human + AI Copilot</a>
           <a href="#ai-asset-pack" class="subnav-pill">AI Asset Pack</a>
+          <a href="#ai-parametric-generator" class="subnav-pill">AI Parametric Generator</a>
+          <a href="#ai-game-readiness" class="subnav-pill">AI Game-Readiness</a>
           <a href="#ai-material-assistant" class="subnav-pill">AI Material Assistant</a>
           <a href="#llm-integrations" class="subnav-pill">6 LLM APIs &amp; Local Models</a>
           <a href="#mcp-integration" class="subnav-pill">Live MCP Server</a>
@@ -94,12 +96,20 @@
               Create complete 3D objects, figures, props, and scenes from text prompts or reference images, including optional textures and normal maps.
             </li>
             <li>
-              <strong>Edit &amp; Extend Existing 3D Scenes via Chat (AI Mesh Agent):</strong>
-              Add details, adjust proportions, move, scale, or recolor already loaded models directly in the viewport.
+              <strong>Edit &amp; Extend Existing 3D Scenes via Chat &amp; Circle-to-Edit (AI Mesh Agent):</strong>
+              Add details, adjust proportions, move, scale, or recolor loaded models via chat&mdash;or sketch circles, boxes, and arrows directly on the 3D viewport with <strong>Circle-to-Edit</strong> so the editor raycasts exact mesh names, 3D coordinates, and surface normals for surgical AI edits.
             </li>
             <li>
               <strong>Batch-Generate Cohesive Game Asset Packs (AI Asset Pack):</strong>
-              Plan a shared Style Bible and generate entire batches of style-consistent PBR 3D assets in parallel using one-shot Script-First generation, arranged automatically on a non-overlapping Row/Shelf-Packing grid and exportable as a combined <code>.glb</code> or a <code>.zip</code> of individual origin-centered <code>.glb</code> files.
+              Plan a shared Style Bible and generate entire batches of style-consistent PBR 3D assets in parallel using one-shot Script-First generation (with per-asset polygon budgets), arranged automatically on a non-overlapping Row/Shelf-Packing grid and exportable as a combined <code>.glb</code> or a <code>.zip</code> of individual origin-centered <code>.glb</code> files.
+            </li>
+            <li>
+              <strong>Prompt-to-Sliders Procedural Generators (AI Parametric Generator):</strong>
+              Turn a prompt (and optional reference images) into a reusable <strong>Parametric Blueprint</strong> with live sliders, toggles, colors, dropdowns, and Material Library slots&mdash;rebuilding variations in real time with zero extra LLM tokens, stamping variants, and exporting <code>.parametric.json</code>.
+            </li>
+            <li>
+              <strong>Game-Engine Preflight Audit &amp; Visual Critique (AI Game-Readiness Review):</strong>
+              Score any asset 0&ndash;100 against Mobile/WebGL, Unity/Godot, PC/Console, VR/Quest, or UGC budgets, apply 1-click automated fixes, and run a 4-angle + wireframe AI technical art critique with 1-click <em>Fix with AI Agent</em> actions.
             </li>
             <li>
               <strong>AI Material Assistant (Material Panel &rarr; AI Assist):</strong>
@@ -198,12 +208,12 @@
             <div class="card-icon">
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
             </div>
-            <h3 class="card-title">Vision, Reference Art &amp; Voice</h3>
+            <h3 class="card-title">Circle-to-Edit, Vision, Reference Art &amp; Voice</h3>
             <p class="card-desc">
-              Attach concept art, toggle <strong>+ 3D View</strong> so the model sees your live viewport, or use <strong>Speech-to-Text</strong> dictation to sculpt and edit hands-free while keeping your hands on the mouse and keyboard.
+              Click the <strong>Circle-to-Edit</strong> pencil icon to draw circles, boxes, or pointer arrows directly over the 3D viewport&mdash;raycasting hit meshes, 3D centroids, and surface normals into the AI prompt. Plus attach concept art, toggle <strong>+ 3D View</strong>, or dictate hands-free via <strong>Speech-to-Text</strong>.
             </p>
             <div class="card-tags">
-              <span class="card-tag">Image-to-Mesh</span>
+              <span class="card-tag">Circle-to-Edit 3D</span>
               <span class="card-tag">+ 3D View Vision</span>
               <span class="card-tag">Voice Dictation</span>
             </div>
@@ -230,14 +240,14 @@
             <div class="card-icon">
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7v6h6"></path><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"></path></svg>
             </div>
-            <h3 class="card-title">Atomic Undo / Redo &amp; Manual Co-Editing</h3>
+            <h3 class="card-title">Atomic Undo &amp; Polygon Budget Policy</h3>
             <p class="card-desc">
-              Every AI run commits as a single undoable step. Refine geometry immediately with 3D gizmos, sculpting, UVs, or MiniCAD, then select any part and iterate again in the same scene.
+              Every AI run commits as a single undoable step. Set a polygon budget from <strong>500 to 1,000,000 tris</strong> with 3 enforcement modes: <strong>Soft</strong> (guidance only), <strong>Balanced</strong> (tessellation caps + 20% optimization guard), or <strong>Strict</strong> (tighter caps + automatic QEM decimation fallback).
             </p>
             <div class="card-tags">
               <span class="card-tag">1-Click Undo</span>
-              <span class="card-tag">Live Gizmo Editing</span>
-              <span class="card-tag">Poly Budgets</span>
+              <span class="card-tag">Up to 1M Tris</span>
+              <span class="card-tag">Soft / Balanced / Strict</span>
             </div>
           </div>
         </div>
@@ -617,6 +627,132 @@
 
 
     <!-- =========================================================================
+         AI PARAMETRIC GENERATOR (PROMPT-TO-SLIDERS)
+         ========================================================================= -->
+    <section id="ai-parametric-generator" class="section" style="background: rgba(16, 21, 30, 0.32); border-top: 1px solid var(--border-color);">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-tag">AI Parametric Generator &bull; Tools &rarr; Creation</span>
+          <h2 class="section-title">Turn One Prompt Into Infinite Live-Slider 3D Variations.</h2>
+          <p class="section-desc">
+            Instead of burning tokens regenerating an asset from scratch for every size or style tweak, the <strong>AI Parametric Generator</strong> prompts your LLM once to produce a reusable <strong>Parametric Blueprint</strong> (typed UI controls + Babylon.js generator code)&mdash;so every slider drag rebuilds the 3D asset atomically in real time with zero extra LLM calls.
+          </p>
+        </div>
+
+        <div class="ai-feature-card-grid">
+          <div class="feature-card">
+            <div class="card-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"></path></svg>
+            </div>
+            <h3 class="card-title">Offline Starters, Vision Prompts &amp; AI Refine</h3>
+            <p class="card-desc">
+              Try 4 built-in offline starters right away (<strong>Watchtower</strong>, <strong>Sci-Fi Supply Crate</strong>, <strong>Stylized Pine Tree</strong>, <strong>Customizable Sword</strong>) with preset variant chips&mdash;or describe any procedural prop, paste reference images (<kbd>Cmd/Ctrl+V</kbd>), recall past prompts with <kbd>&uarr;</kbd>/<kbd>&darr;</kbd>, and click <strong>Refine</strong> to evolve an existing blueprint.
+            </p>
+            <div class="card-tags">
+              <span class="card-tag">4 Offline Starters</span>
+              <span class="card-tag">Image References</span>
+              <span class="card-tag">Prompt History</span>
+            </div>
+          </div>
+
+          <div class="feature-card">
+            <div class="card-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="21" y1="4" x2="14" y2="4"></line><line x1="10" y1="4" x2="3" y2="4"></line><line x1="21" y1="12" x2="12" y2="12"></line><line x1="8" y1="12" x2="3" y2="12"></line><line x1="21" y1="20" x2="16" y2="20"></line><line x1="12" y1="20" x2="3" y2="20"></line><line x1="14" y1="2" x2="14" y2="6"></line><line x1="8" y1="10" x2="8" y2="14"></line><line x1="16" y1="18" x2="16" y2="22"></line></svg>
+            </div>
+            <h3 class="card-title">Live Sliders, PBR Material Slots &amp; Seed Control</h3>
+            <p class="card-desc">
+              Blueprints support <code>number</code>, <code>integer</code>, <code>boolean</code>, <code>color</code>, <code>select</code>, and <code>material</code> parameters. Material slots connect directly to textured PBR presets or your Scene Material Library and open inline in the reusable <strong>PBR Material Editor Modal</strong> for live Albedo/Normal/ORM tuning.
+            </p>
+            <div class="card-tags">
+              <span class="card-tag">Zero Extra Tokens</span>
+              <span class="card-tag">PBR Material Slots</span>
+              <span class="card-tag">Deterministic Seed</span>
+            </div>
+          </div>
+
+          <div class="feature-card">
+            <div class="card-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+            </div>
+            <h3 class="card-title">Stamp Variants, Live Script Editor &amp; JSON Sharing</h3>
+            <p class="card-desc">
+              Click <strong>Stamp Variant</strong> to freeze an independent copy beside the live asset and dial in another variation to rapidly build modular sets. Use <strong>Randomize</strong>, <strong>Bake Static</strong>, or inspect and edit the Babylon.js generator code directly, then export/import reusable <code>.parametric.json</code> files or save inside <code>.babylon</code> projects.
+            </p>
+            <div class="card-tags">
+              <span class="card-tag">Stamp Variant</span>
+              <span class="card-tag">Edit Generator Script</span>
+              <span class="card-tag">.parametric.json</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+
+    <!-- =========================================================================
+         AI GAME-READINESS REVIEW & AUTO-FIX
+         ========================================================================= -->
+    <section id="ai-game-readiness" class="section" style="border-top: 1px solid var(--border-color);">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-tag">AI Game-Readiness Review &bull; Tools &rarr; Generic</span>
+          <h2 class="section-title">Audit, Auto-Fix &amp; Critique Assets Against Game-Engine Budgets.</h2>
+          <p class="section-desc">
+            Combine instant deterministic preflight checks with 1-click geometry/texture Auto-Fixes and multimodal <strong>4-angle + wireframe AI Visual Critique</strong>&mdash;ensuring every AI-generated or manually modeled asset is ready for Unity, Godot, Unreal Engine, WebGL, Meta Quest, or UGC platforms.
+          </p>
+        </div>
+
+        <div class="ai-feature-card-grid">
+          <div class="feature-card">
+            <div class="card-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><path d="m9 12 2 2 4-4"></path></svg>
+            </div>
+            <h3 class="card-title">5 Platform Profiles &amp; 0&ndash;100 Scorecard</h3>
+            <p class="card-desc">
+              Pick <strong>Mobile/WebGL</strong> (15k tris, 4 calls), <strong>Indie PC Unity/Godot</strong> (50k, 12 calls), <strong>PC/Console Hero</strong> (120k, 24 calls), <strong>VR/WebXR Quest</strong> (20k, 4 calls), or <strong>UGC/Avatar</strong> (10k, 2 calls). Instant checks flag triangle &amp; draw-call overages, GPU VRAM, missing UVs, ungrounded pivots, negative scaling, degenerate faces, non-manifold edges, bad normals, and Z-fighting.
+            </p>
+            <div class="card-tags">
+              <span class="card-tag">5 Target Engines</span>
+              <span class="card-tag">A&ndash;F Grade</span>
+              <span class="card-tag">Z-Fighting &amp; VRAM</span>
+            </div>
+          </div>
+
+          <div class="feature-card">
+            <div class="card-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path></svg>
+            </div>
+            <h3 class="card-title">1-Click Deterministic Auto-Fixes</h3>
+            <p class="card-desc">
+              Click <strong>Fix Safe Issues</strong> or trigger individual repairs: ground pivot to <code>Y = 0</code>, weld &amp; clean geometry, QEM decimate to budget, auto-unwrap missing UVs, recompute normals, convert oversized textures to WebP, merge same-material meshes to reduce draw calls, fix negative scale, and normalize node names.
+            </p>
+            <div class="card-tags">
+              <span class="card-tag">9 Automated Fixes</span>
+              <span class="card-tag">WebP + QEM</span>
+              <span class="card-tag">Select Affected</span>
+            </div>
+          </div>
+
+          <div class="feature-card">
+            <div class="card-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+            </div>
+            <h3 class="card-title">AI Technical Art Critique &amp; MCP Automation</h3>
+            <p class="card-desc">
+              Click <strong>AI Visual Review</strong> to send a 4-angle + wireframe render, metrics, and optional engine notes (e.g. <em>&ldquo;Third-person RPG weapon for Godot 4&rdquo;</em>) for prioritized silhouette &amp; material critique&mdash;each with a 1-click <strong>Fix with AI Agent</strong> button. External agents can invoke the same deterministic audit via MCP tool <code>modeler_game_readiness_audit</code>.
+            </p>
+            <div class="card-tags">
+              <span class="card-tag">4-View Vision</span>
+              <span class="card-tag">Fix with AI Agent</span>
+              <span class="card-tag">modeler_game_readiness_audit</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+
+    <!-- =========================================================================
          AI MATERIAL ASSISTANT & 4-TAB MATERIAL LIBRARY
          ========================================================================= -->
     <section id="ai-material-assistant" class="section" style="background: rgba(16, 21, 30, 0.32); border-top: 1px solid var(--border-color);">
@@ -795,11 +931,11 @@
             </div>
             <h3 class="card-title">2. External MCP Agent (IDE / Chat &rarr; Mesh Editor)</h3>
             <p class="card-desc">
-              Register Mesh Editor as a <strong>Live MCP Server</strong> in <strong>Antigravity, Claude Desktop, Cursor, VS Code, Claude Code, or Codex</strong>. Prompt from your IDE or chat client and watch all 58+ modeling, rigging, and animation tools, parametric NGE meshes, and NME shaders execute live in the 3D viewport &mdash; with live PNG viewport screenshots for visual verification.
+              Register Mesh Editor as a <strong>Live MCP Server</strong> in <strong>Antigravity, Claude Desktop, Cursor, VS Code, Claude Code, or Codex</strong>. Prompt from your IDE or chat client and watch all 59 modeling, rigging, animation, and game-readiness audit tools, parametric NGE meshes, and NME shaders execute live in the 3D viewport &mdash; with live PNG viewport screenshots for visual verification.
             </p>
             <div class="card-tags">
               <span class="card-tag">Cursor / Claude / Antigravity</span>
-              <span class="card-tag">58+ Live 3D Tools</span>
+              <span class="card-tag">59 Live 3D Tools</span>
               <span class="card-tag">Live PNG Screenshots</span>
             </div>
           </div>
@@ -815,7 +951,7 @@
             <ul class="adapter-list" style="margin-bottom: 20px;">
               <li>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                <span><strong>58+ Live Modeling &amp; Animation Tools:</strong> Discover and invoke every modeling, CSG boolean, bevel, sculpt, UV, PBR material, rigging, keyframe animation (<code>modeler_keyframe_animate</code>), and character animation (<code>modeler_character_animate</code>) action via <code>mesheditor_list_tools</code> &amp; <code>mesheditor_call_tool</code>.</span>
+                <span><strong>59 Live Modeling, Animation &amp; Preflight Tools:</strong> Discover and invoke every modeling, CSG boolean, bevel, sculpt, UV, PBR material, rigging, keyframe animation (<code>modeler_keyframe_animate</code>), character animation (<code>modeler_character_animate</code>), and game-readiness audit/fix (<code>modeler_game_readiness_audit</code>) action via <code>mesheditor_list_tools</code> &amp; <code>mesheditor_call_tool</code>.</span>
               </li>
               <li>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>

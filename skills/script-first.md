@@ -32,7 +32,11 @@ Build the **entire 3D model in ONE single `modeler_execute_babylon_code` call** 
   5. When painting colored `paintVertexGradient`, pass `{ resetAlbedo: true }` (or use `paintVertexRegions`) so vertex colors are not double-darkened by a dark `albedoColor`.
   6. For glowing parts, prefer PBR `emissive` + `emissiveIntensity` (exported to GLB) and avoid `glowLayer.addIncludedOnlyMesh(...)` which disables depth occlusion by opaque meshes in raw Babylon.js.
   7. **`rotationQuaternion` overrides `.rotation`**: Once `mesh.rotationQuaternion` is set (e.g. by `scatterOnMesh(..., { alignToNormal: true })`), Babylon ignores `mesh.rotation` until `mesh.rotationQuaternion = null`.
-- **Polygon Budget**: Keep small details & foliage low-poly (`tessellation: 6–8`, `createTree`, `createFoliageCluster`). Give primary forms 50–65%, secondary 25–35%, tertiary details < 10–15%.
+- **Polygon Budget & Quadratic Traps**: Target **~80–90% of `MAX_POLYGONS`** on the first pass (check `getPolyCount()` / `getRemainingPolyBudget()` before returning). Give primary forms 50–65%, secondary 25–35%, tertiary details < 10–15%. Avoid quadratic polygon explosions:
+  - `MeshBuilder.CreateTorus` costs `2 × tessellation²` triangles (`tessellation: 64` = 8,192 tris per ring) — keep torus rings at `tessellation: 16–28` or turn stacked moldings as one `createLathe` profile.
+  - Repeated small spheres (rivets, beads, bubbles, studs, eyes): keep `segments: 6–8` (never default `32` in loops).
+  - Repeated scrollwork/vines/strands (`createTube`): keep radial `tessellation: 5–6` and sparse control points (`6–14`).
+  - Revolved vessels (`createLathe`): keep profiles concise (`16–36` points) and `tessellation: 24–48`. Keep foliage low-poly (`createTree`, `createFoliageCluster`).
 
 ## 2. PBR Material & Surface Helpers (PBR ONLY)
 
@@ -91,7 +95,7 @@ Build the **entire 3D model in ONE single `modeler_execute_babylon_code` call** 
   - `placeOnSurface(mesh, target, { side: 'front'|'back'|'left'|'right'|'top'|'bottom', at, from, direction, embed, alignToNormal, upAxis, offset })` — directional raycast placement onto curved/sloped surfaces (ideal for eyes, ears, buttons, rivets, badges, and horns with `embed: 0.01..0.02` so parts never float in front of cheeks or hulls).
   - `arrayAlongPath(mesh, points, { alignToTangent, keepOriginal, merge, name })` / `radialArray(mesh, count, radius, { center, startAngle, endAngle, faceOutward, keepOriginal, merge, name })` / `gridArray(mesh, { cols, rows, layers, spacingX, spacingZ, spacingY, center, keepOriginal, merge, name })`.
   - `scatterOnMesh(proto, target, count, { seed, minScale, maxScale, randomYaw, alignToNormal, minDistance, yOffset, margin, keepOriginal, merge, name })` — raycasts directly onto sloped/curved surfaces.
-  - `getMesh(name)` / `getBounds(mesh)` / `getPolyCount(mesh?)`.
+  - `getMesh(name)` / `getBounds(mesh)` / `getPolyCount(mesh?)` / `getRemainingPolyBudget()` / `MAX_POLYGONS`.
 
 ## 4. Gold-Standard Script Recipes
 

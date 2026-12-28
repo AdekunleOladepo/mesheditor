@@ -104,18 +104,55 @@ When adding or modifying an editor tool:
    - Run `npm run sync:templates` (or `npm run build` / `npm test`), which automatically synchronizes `src/tools/editor/toolViews.ts` and `src/template.ts`.
    - If the dialog is not present in the DOM (e.g. custom container or dynamic plugin tool), `MeshEditorApp.toggleDialog` automatically mounts it via `tool.renderView()`.
 
-7. **Unified Tool GUI CSS & Shared Component Classes**:
-   All tool floating dialogs and tool views must use the unified dark theme styling in `src/mesheditor.css`.
-   - **Selects**: All `<select>` elements inside floating dialogs (`.floating-dialog select`, `.tool-select`, `.path-extrusion-select`) are automatically styled with dark backgrounds (`#21262d`), custom SVG chevron carets (`color-scheme: dark`), and no native OS styling (`appearance: none !important`). Use the `.tool-select` class on any `<select>` to ensure consistent dark appearance and dropdown arrows.
-   - **Shared Layout & Input Classes**:
-     - `.tool-control-group`: Group container with vertical spacing (`margin-bottom: 10px`).
-     - `.tool-row`: Horizontal flex container (`display: flex; gap: 8px; align-items: center; justify-content: space-between`).
-     - `.tool-label`: Clean label styling (`font-size: 11px; font-weight: 500; color: #8b949e; text-transform: uppercase`).
-     - `.tool-sublabel`: Muted secondary description text (`font-size: 10px; color: #8b949e`).
-     - `.tool-input`, `.tool-number`: Uniform dark text/number inputs matching `.tool-select`.
-     - `.tool-action-btn`: Standard tool buttons (`background: #21262d; border: 1px solid rgba(255, 255, 255, 0.14)`).
-     - `.tool-btn-primary`: Accent action button (`background: #238636` or theme accent).
-     - `.tool-help-box`: In-dialog informational callout box with border and muted text.
+7. **Unified Tool GUI CSS, Theme Tokens & Layout Rules**:
+   All floating dialogs, docked panels, and viewport HUDs live in `src/mesheditor.css` (compiled into `src/styles.ts` via `npm run build:lib:styles`). Follow these exact rules so new tools never break in Dock (`340px`), Stackpanel, Floating, Light/Dark, or custom Web Component themes:
+
+   - **ALWAYS use CSS Design Tokens — NEVER hardcode hex/rgba surface or text colors**:
+     Mesh Editor supports runtime UI theming (`--bg-primary`, `--text-primary`, `--accent-color`). Always style surfaces, borders, text, and semantic states using the derived variables defined in `:where(:root, :host, mesh-editor, #app-container)`:
+     - Surfaces: `var(--bg-primary)`, `var(--bg-dark)`, `var(--bg-surface)`, `var(--bg-surface-hover)`, `var(--bg-well)`, `var(--bg-panel)`, `var(--bg-header)`, `var(--bg-hover)`
+     - Borders & Text: `var(--border-color)`, `var(--text-primary)`, `var(--text-secondary)`, `var(--text-muted)`
+     - Accents & Status: `var(--accent-color)`, `var(--accent-active)`, `var(--accent-hover)`, `var(--accent-text, var(--accent-text-derived))`, `var(--success-color)`, `var(--warning-color)`, `var(--danger-color)`
+     - Tints: use `color-mix(in srgb, var(--accent-color) 14%, transparent)` instead of hardcoded `rgba(88, 166, 255, ...)` or `#21262d` / `#c9d1d9` / `#8b949e`.
+
+   - **Dialog Body Padding & Flex Stack (CRITICAL)**:
+     Base `.dialog-body` has `padding: 4px 0;` (zero horizontal padding — designed for `dat.GUI` rows) and `overflow-x: hidden !important;` in Dock mode.
+     - **ALWAYS** add `.tool-dialog-body` (`display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;`) to every custom HTML `.dialog-body` (e.g. `<div class="dialog-body tool-dialog-body my-tool-body">`). Never leave a custom HTML dialog body relying on base `.dialog-body` padding alone.
+     - Keep top context bars (provider bar, tab bar) outside `.dialog-body` with `flex-shrink: 0;` so only `.dialog-body` scrolls vertically in Dock mode.
+
+   - **Button Classes (Toolbar vs. In-Dialog Buttons — CRITICAL)**:
+     - Bare `.tool-btn` is styled for the **top toolbar** (`background: rgba(255,255,255,0.04); border: 1px solid transparent; flex-shrink: 0;`). Inside dialogs, bare `.tool-btn` looks borderless/ghosted.
+     - **Secondary in-dialog text/icon button**: use `class="tool-btn tool-btn-secondary"` (framed with `var(--bg-surface)` + `var(--border-color)` + `padding: 0 10px`).
+     - **Compact inline button** (inside cards/rows): add `.tool-btn-sm` (`height: 24px; padding: 0 8px; font-size: 10.5px`).
+     - **Icon-only square button** (e.g. refresh/stop/delete next to an input): use `.tool-action-btn` (`28px × 28px`, framed).
+     - **Primary CTA button**: use `class="tool-btn tool-btn-primary"`. **Watch out:** `.tool-btn-primary` defaults to `width: 100%` globally! Inside `.tool-row` it resets to `width: auto`; inside any other horizontal flex row (like a viewport HUD) explicitly add `width: auto !important; flex: 0 0 auto;` or wrap in `.tool-row`.
+     - **Equal-width side-by-side buttons in a `340px` sidebar**: add `.tool-btn-flex` (`flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis;`) or use a 2-column CSS grid (`grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px;`).
+
+   - **Preventing Horizontal Clipping in the `340px` Dock/Stackpanel Sidebar**:
+     - `.tool-row` is `{ display: flex; align-items: center; gap: 6px; min-width: 0; }` (it does **not** justify space-between by default — add `.tool-row-between` for label + value pairs).
+     - Native `<select class="tool-select">` elements inside flex rows have an intrinsic `min-width: min-content` from their longest `<option>` text and will push sibling buttons off-screen unless styled with `flex: 1 1 0; min-width: 0;`!
+     - Never put long non-wrapping text beside a title without `min-width: 0; overflow: hidden; text-overflow: ellipsis;` or stacking vertically.
+
+   - **Shared Tabs (`<div class="tool-tabs">`)**:
+     - Reuse `.tool-tabs`, `.tool-tab`, `.tool-tab-label`, and `.tool-tab-badge` (with `role="tablist"`, `role="tab"`, `aria-selected="true|false"`) instead of reinventing custom tab bars.
+     - If a tab panel (`role="tabpanel"`) uses `display: flex`, **ALWAYS** add a `[hidden] { display: none !important; }` rule — otherwise author `display: flex` overrides the browser's `[hidden]` attribute!
+
+   - **Inputs, Selects, Checkboxes, Sliders & `<details>`**:
+     - **Selects**: Always use `.tool-select`.
+     - **Text / Number Inputs & Textareas**: Use `.tool-input` / `.tool-number`. Because `* { user-select: none; }` is global, always ensure custom text inputs/textareas have `user-select: text;`.
+     - **Labels & Callouts**: Use `.tool-control-group`, `.tool-label`, `.tool-sublabel`, and `.tool-help-box`.
+     - **Collapsible `<details>`**: Wrap in a bordered `var(--bg-well)` card, set `list-style: none;` on `<summary>`, and hide `::-webkit-details-marker { display: none; }` so the native triangle does not collide with Lucide icons.
+     - **Icons**: Only use Lucide icons already registered in `src/utils/editorIcons.ts` (or register new ones there). `.app-icon` is globally sized to `14px × 14px`.
+
+   - **Viewport Overlay & HUD `z-index` Layering Scale**:
+     - `#renderCanvas`: base layer
+     - Viewport drawing/projection overlays (e.g. `#circleToEditOverlayCanvas`): `z-index: 46`
+     - Floating dialogs (`.floating-dialog`): `z-index: 50` (`.active-focus`: `z-index: 60`)
+     - Floating viewport HUD bars (e.g. `#circleToEditHud`): `z-index: 95` (MUST stay above `60` so Outliner and Right Sidebar never clip the HUD, and below modals!)
+     - Modals & Popovers: `z-index: 1000+`
+
+   - **Mandatory Style Build & Visual Check**:
+     - After editing `src/mesheditor.css` or any `.ejs` view, ALWAYS run `npm run sync:templates && npm run build:lib:styles` (or `npm run build`).
+     - Visually verify every new/modified dialog in Dock mode (`340px` width) for horizontal clipping, padding, button borders, tab switching, and contrast before finishing.
 
 
 

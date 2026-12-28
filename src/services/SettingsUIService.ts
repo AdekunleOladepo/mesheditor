@@ -6,7 +6,9 @@ import {
   DEFAULT_MAX_OUTPUT_TOKENS,
   DEFAULT_OLLAMA_NUM_CTX,
   findMatchingPreset,
+  getPolygonBudgetPolicy,
   NEURAL_3D_PROTOCOL_DEFAULTS,
+  normalizePolygonBudgetMode,
   resolveProtocol,
 } from '../AIAgentService';
 import { createDefaultNeural3DProviders } from '../Neural3DGeneratorService';
@@ -1060,6 +1062,9 @@ export class SettingsUIService {
     const settingsStatus = this.app.getElement<HTMLElement>('aiSettingsStatus');
     const maxPolyInput = this.app.getElement<HTMLInputElement>('aiMaxPolyInput');
     const maxPolyVal = this.app.getElement<HTMLElement>('aiMaxPolyVal');
+    const polyBudgetModeSelect = this.app.getElement<HTMLSelectElement>('aiPolyBudgetModeSelect');
+    const polyBudgetModeBadge = this.app.getElement<HTMLElement>('aiPolyBudgetModeBadge');
+    const polyBudgetModeHint = this.app.getElement<HTMLElement>('aiPolyBudgetModeHint');
     const maxIterationsInput = this.app.getElement<HTMLInputElement>('aiMaxIterationsInput');
     const maxIterationsVal = this.app.getElement<HTMLElement>('aiMaxIterationsVal');
     const createTexturesCheck = this.app.getElement<HTMLInputElement>('aiCreateTexturesCheck');
@@ -1614,12 +1619,17 @@ export class SettingsUIService {
             : '';
       }
 
-      const maxPolys = Math.min(500000, cfg.maxPolygons ?? 25000);
+      const maxPolys = Math.min(1000000, cfg.maxPolygons ?? 25000);
       if (maxPolyInput) {
         maxPolyInput.value = String(maxPolys);
         this.syncSliderVisual(maxPolyInput, maxPolys, 'polys');
       }
       if (maxPolyVal) maxPolyVal.textContent = maxPolys.toLocaleString();
+
+      const budgetPolicy = getPolygonBudgetPolicy(cfg.polygonBudgetMode);
+      if (polyBudgetModeSelect) polyBudgetModeSelect.value = budgetPolicy.mode;
+      if (polyBudgetModeBadge) polyBudgetModeBadge.textContent = budgetPolicy.label;
+      if (polyBudgetModeHint) polyBudgetModeHint.textContent = budgetPolicy.description;
 
       const maxIter = Math.max(1, Math.min(25, cfg.maxIterations ?? DEFAULT_AI_AGENT_CONFIG.maxIterations ?? 6));
       if (maxIterationsInput) {
@@ -1848,7 +1858,9 @@ export class SettingsUIService {
 
     // Maximum polygon budget slider & preset chips (persist immediately to localStorage)
     const persistPolyBudget = () => {
-      const maxVal = maxPolyInput ? Math.max(500, Number(maxPolyInput.value) || 25000) : 25000;
+      const maxVal = maxPolyInput
+        ? Math.max(500, Math.min(1000000, Number(maxPolyInput.value) || 25000))
+        : 25000;
       if (maxPolyVal) maxPolyVal.textContent = maxVal.toLocaleString();
       if (maxPolyInput) this.syncSliderVisual(maxPolyInput, maxVal, 'polys');
       this.app.service.aiAgent.saveConfig({ maxPolygons: maxVal });
@@ -1870,6 +1882,15 @@ export class SettingsUIService {
           }
         });
       });
+
+    polyBudgetModeSelect?.addEventListener('change', () => {
+      const mode = normalizePolygonBudgetMode(polyBudgetModeSelect.value);
+      const policy = getPolygonBudgetPolicy(mode);
+      if (polyBudgetModeBadge) polyBudgetModeBadge.textContent = policy.label;
+      if (polyBudgetModeHint) polyBudgetModeHint.textContent = policy.description;
+      this.app.service.aiAgent.saveConfig({ polygonBudgetMode: mode });
+      this.app.refreshAIEndpointBadge();
+    });
 
     maxIterationsInput?.addEventListener('input', () => {
       const val = Math.max(1, Math.min(25, Math.round(Number(maxIterationsInput.value) || 6)));

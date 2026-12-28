@@ -26,6 +26,10 @@ import {
   TaperedSweepStationInput,
 } from '../../geometry/organicGeometry';
 import { createRoundedBoxMesh } from '../../geometry/roundedBox';
+import {
+  computeTessellationCaps,
+  getPolygonBudgetPolicy,
+} from '../../ai/polygonBudgetPolicy';
 import { ToolExecutionContext } from '../ToolExecutionContext';
 import {
   ScriptWarningFn,
@@ -2347,12 +2351,24 @@ export function createScriptGeometryHelpers(
     }
     const arc = opts.arc !== undefined ? Math.max(0.05, Math.min(1, Number(opts.arc))) : 1;
     const closed = opts.closed !== undefined ? opts.closed : arc >= 0.999;
+    const budgetPolicy = getPolygonBudgetPolicy(context.aiAgent?.config?.polygonBudgetMode);
+    const maxPolygonsBudget = context.aiAgent?.config?.maxPolygons ?? 25000;
+    const latheMaxTess = budgetPolicy.clampTessellation
+      ? computeTessellationCaps(maxPolygonsBudget, budgetPolicy).latheTessellation
+      : 64;
+    const requestedTess = Math.round(opts.tessellation ?? 20);
+    const effectiveTess = Math.max(6, Math.min(latheMaxTess, requestedTess));
+    if (budgetPolicy.clampTessellation && requestedTess > latheMaxTess) {
+      warn?.(
+        `createLathe("${name || 'LatheMesh'}"): clamped tessellation ${requestedTess} -> ${effectiveTess} for ${budgetPolicy.mode} polygon budget (${maxPolygonsBudget.toLocaleString()} tris).`
+      );
+    }
     const mesh = MeshBuilder.CreateLathe(
       name || 'LatheMesh',
       {
         shape,
         arc,
-        tessellation: Math.max(6, Math.min(64, Math.round(opts.tessellation ?? 20))),
+        tessellation: effectiveTess,
         cap: opts.cap ?? Mesh.CAP_ALL,
         closed,
       },
@@ -2474,6 +2490,19 @@ export function createScriptGeometryHelpers(
       ? Math.max(8, Math.min(32, (count - 1) * 4))
       : Math.max(1, count - 1);
 
+    const budgetPolicy = getPolygonBudgetPolicy(context.aiAgent?.config?.polygonBudgetMode);
+    const maxPolygonsBudget = context.aiAgent?.config?.maxPolygons ?? 25000;
+    const tubeMaxTess = budgetPolicy.clampTessellation
+      ? computeTessellationCaps(maxPolygonsBudget, budgetPolicy).tubeTessellation
+      : 48;
+    const requestedTubeTess = Math.round(mergedOpts.tessellation ?? 12);
+    const effectiveTubeTess = Math.max(6, Math.min(tubeMaxTess, requestedTubeTess));
+    if (budgetPolicy.clampTessellation && requestedTubeTess > tubeMaxTess) {
+      warn?.(
+        `createTube("${name || 'TubeMesh'}"): clamped tessellation ${requestedTubeTess} -> ${effectiveTubeTess} for ${budgetPolicy.mode} polygon budget (${maxPolygonsBudget.toLocaleString()} tris).`
+      );
+    }
+
     const vd = buildTaperedSweepVertexData({
       stations,
       path: stations ? undefined : path,
@@ -2482,7 +2511,7 @@ export function createScriptGeometryHelpers(
       radiusEnd: mergedOpts.radiusEnd,
       radii: mergedOpts.radii,
       ellipticalRatio: mergedOpts.ellipticalRatio,
-      radialSegments: Math.max(6, Math.min(48, Math.round(mergedOpts.tessellation ?? 12))),
+      radialSegments: effectiveTubeTess,
       tubularSegments: mergedOpts.tubularSegments ?? defaultTubularSegs,
       smoothPath,
       capStart,

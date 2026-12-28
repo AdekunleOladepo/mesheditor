@@ -1,5 +1,6 @@
 import { Mesh, Node, Scene, TransformNode, Vector3 } from '@babylonjs/core';
 import { GLTF2Export } from '@babylonjs/serializers';
+import { AIPolygonBudgetPolicy, getPolygonBudgetPolicy } from '../ai/polygonBudgetPolicy';
 import { createZipArchive, ZipEntryInput } from '../utils/zipBuilder';
 import {
   Bounds2D,
@@ -9,6 +10,7 @@ import {
   ShelfPackResult,
 } from './AssetPackLayout';
 import {
+  buildAssetBudgetOptimizationPrompt,
   buildAssetPackPlannerSystemPrompt,
   buildAssetPackPlannerUserPrompt,
   buildAssetWorkerSystemPrompt,
@@ -98,6 +100,15 @@ export class AssetPackRunner {
     this.callbacks.onLog?.(message, level);
   }
 
+  private getAssetPolygonBudget(app: any): { maxPolygons: number; policy: AIPolygonBudgetPolicy } {
+    const aiAgent = app?.service?.aiAgent;
+    const cfg = (typeof aiAgent?.getConfig === 'function' ? aiAgent.getConfig() : aiAgent?.config) || {};
+    const rawMax = typeof cfg.maxPolygons === 'number' && Number.isFinite(cfg.maxPolygons) ? cfg.maxPolygons : 25000;
+    const maxPolygons = Math.max(500, Math.round(rawMax));
+    const policy = getPolygonBudgetPolicy(cfg.polygonBudgetMode);
+    return { maxPolygons, policy };
+  }
+
   /**
    * Phase 1: Plan the Asset Pack (Style Bible + N asset slots) using the active AI provider.
    */
@@ -126,6 +137,7 @@ export class AssetPackRunner {
     this.emitState();
 
     try {
+      const { maxPolygons, policy } = this.getAssetPolygonBudget(app);
       const systemPrompt = buildAssetPackPlannerSystemPrompt();
       const userPrompt = buildAssetPackPlannerUserPrompt({
         themePrompt: params.themePrompt,
@@ -133,9 +145,11 @@ export class AssetPackRunner {
         assetCount: params.assetCount,
         hasGlobalImages: params.globalImages.length > 0,
         globalImageCount: params.globalImages.length,
+        maxPolygons,
+        polygonBudgetMode: policy.mode,
       });
 
-      this.log(`Planning ${params.assetCount} asset(s) & Style Bible...`, 'info');
+      this.log(`Planning ${params.assetCount} asset(s) & Style Bible (per-asset budget: ${maxPolygons.toLocaleString()} tris, ${policy.shortLabel})...`, 'info');
 
       let rawReply: string;
       if (params.globalImages.length > 0 && typeof aiAgent.sendVisionChat === 'function') {
@@ -155,7 +169,7 @@ export class AssetPackRunner {
         );
       }
 
-      const plan = parseAssetPackPlanResponse(rawReply, params.assetCount);
+      const plan = parseAssetPackPlanResponse(rawReply, params.assetCount, 'AI Asset Pack', maxPolygons);
       this.log(`Planned "${plan.packName}" with ${plan.slots.length} asset(s).`, 'success');
       return plan;
     } finally {
@@ -414,15 +428,111 @@ export class AssetPackRunner {
       slot.status = 'committing';
       this.callbacks.onSlotUpdate?.(slot);
 
+      const { maxPolygons, policy } = this.getAssetPolygonBudget(app);
+      const canRetryBudget = Number.isFinite(policy.guardToleranceMultiplier);
+
       // Atomic serial scene commit so concurrent LLM responses never collide on Babylon.js scene state
+      let firstCommitResult: {
+        totalTriangles: number;
+        needsBudgetOptimization: boolean;
+        toleranceLimit: number;
+        topOffenders: Array<{ name: string; triangles: number; sharePercent: number }>;
+      } | null = null;
+
       await this.enqueueSceneCommit(async () => {
         if (controller.signal.aborted) {
           slot.status = 'cancelled';
           this.callbacks.onSlotUpdate?.(slot);
           return;
         }
-        await this.commitScriptToScene(app, plan, slot, scriptCode, settings);
+        firstCommitResult = await this.commitScriptToScene(app, plan, slot, scriptCode, settings, {
+          allowBudgetRetry: canRetryBudget,
+          isBudgetRetry: false,
+        });
       });
+
+      // Automatic Per-Asset Polygon Budget Optimization Pass (Balanced > +20%, Strict > +5%)
+      if (
+        firstCommitResult &&
+        (firstCommitResult as any).needsBudgetOptimization &&
+        !controller.signal.aborted &&
+        !this.isCancelled
+      ) {
+        const res = firstCommitResult as {
+          totalTriangles: number;
+          toleranceLimit: number;
+          topOffenders: Array<{ name: string; triangles: number; sharePercent: number }>;
+        };
+        const ratio = Number((res.totalTriangles / Math.max(1, maxPolygons)).toFixed(2));
+        this.log(
+          `Asset "${slot.name}" exceeded per-asset polygon budget (${res.totalTriangles.toLocaleString()} > ${maxPolygons.toLocaleString()} tris, ${ratio}x) — requesting AI optimization...`,
+          'warning'
+        );
+
+        slot.status = 'generating';
+        this.callbacks.onSlotUpdate?.(slot);
+
+        let optimizedScript: string | null = null;
+        try {
+          optimizedScript = await this.generateBudgetOptimizationScript(
+            app,
+            plan.packName,
+            plan.styleBible,
+            slot,
+            scriptCode,
+            res.totalTriangles,
+            maxPolygons,
+            res.toleranceLimit,
+            policy.mode,
+            res.topOffenders,
+            controller.signal
+          );
+        } catch (optErr: any) {
+          if (controller.signal.aborted || optErr?.name === 'AbortError' || this.isCancelled) {
+            slot.status = 'cancelled';
+            this.callbacks.onSlotUpdate?.(slot);
+            return;
+          }
+          this.log(
+            `Budget optimization LLM pass failed for "${slot.name}" (${optErr?.message || optErr}); keeping initial asset${policy.autoDecimateFallback ? ' and applying strict auto-decimate' : ''}.`,
+            'warning'
+          );
+        }
+
+        if (controller.signal.aborted || this.isCancelled) {
+          slot.status = 'cancelled';
+          this.callbacks.onSlotUpdate?.(slot);
+          return;
+        }
+
+        slot.status = 'committing';
+        this.callbacks.onSlotUpdate?.(slot);
+
+        await this.enqueueSceneCommit(async () => {
+          if (controller.signal.aborted) {
+            slot.status = 'cancelled';
+            this.callbacks.onSlotUpdate?.(slot);
+            return;
+          }
+          if (optimizedScript) {
+            try {
+              slot.lastScript = optimizedScript;
+              await this.commitScriptToScene(app, plan, slot, optimizedScript, settings, {
+                allowBudgetRetry: false,
+                isBudgetRetry: true,
+              });
+              return;
+            } catch (commitErr: any) {
+              this.log(
+                `Optimized script for "${slot.name}" failed (${commitErr?.message || commitErr}); retaining initial asset.`,
+                'warning'
+              );
+            }
+          }
+          // Fallback: if optimization didn't replace the asset, apply Strict Auto-Decimate on the existing slot node if configured
+          await this.applyStrictAutoDecimateToSlot(app, plan, slot, settings);
+        });
+      }
     } catch (err: any) {
       if (controller.signal.aborted || err?.name === 'AbortError' || this.isCancelled) {
         slot.status = 'cancelled';
@@ -449,6 +559,7 @@ export class AssetPackRunner {
     signal: AbortSignal
   ): Promise<string> {
     const aiAgent = app?.service?.aiAgent;
+    const { maxPolygons, policy } = this.getAssetPolygonBudget(app);
     const activeGlobalImages = settings.includeGlobalImagesInWorkers ? globalImages : [];
     const combinedImages = [
       ...activeGlobalImages.map((img) => img.dataUrl),
@@ -463,6 +574,8 @@ export class AssetPackRunner {
       refinementHint,
       globalImageCount: activeGlobalImages.length,
       slotImageCount: slot.images.length,
+      maxPolygons,
+      polygonBudgetMode: policy.mode,
     });
 
     let rawReply: string;
@@ -477,6 +590,44 @@ export class AssetPackRunner {
         signal
       );
     }
+
+    return extractBabylonScriptFromReply(rawReply);
+  }
+
+  private async generateBudgetOptimizationScript(
+    app: any,
+    packName: string,
+    styleBible: AssetPackStyleBible,
+    slot: AssetPackSlot,
+    previousScript: string,
+    actualTriangles: number,
+    maxPolygons: number,
+    toleranceLimit: number,
+    polygonBudgetMode: AIPolygonBudgetPolicy['mode'],
+    topOffenders: Array<{ name: string; triangles: number; sharePercent: number }>,
+    signal: AbortSignal
+  ): Promise<string> {
+    const aiAgent = app?.service?.aiAgent;
+    const systemPrompt = buildAssetWorkerSystemPrompt();
+    const userPrompt = buildAssetBudgetOptimizationPrompt({
+      packName,
+      styleBible,
+      slot,
+      previousScript,
+      actualTriangles,
+      maxPolygons,
+      toleranceLimit,
+      polygonBudgetMode,
+      topOffenders,
+    });
+
+    const rawReply = await aiAgent.sendPlainChat(
+      [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      signal
+    );
 
     return extractBabylonScriptFromReply(rawReply);
   }
@@ -498,35 +649,57 @@ export class AssetPackRunner {
     plan: AssetPackPlan,
     slot: AssetPackSlot,
     scriptCode: string,
-    settings: AssetPackSettings
-  ): Promise<void> {
+    settings: AssetPackSettings,
+    options: { allowBudgetRetry?: boolean; isBudgetRetry?: boolean } = {}
+  ): Promise<{
+    totalTriangles: number;
+    needsBudgetOptimization: boolean;
+    toleranceLimit: number;
+    topOffenders: Array<{ name: string; triangles: number; sharePercent: number }>;
+  }> {
     const service = app.service;
     const scene: Scene = service.scene;
     const aiAgent = service.aiAgent;
+    const { maxPolygons, policy } = this.getAssetPolygonBudget(app);
 
-    // Remove previous generation for this slot (e.g. during Re-Roll)
-    this.disposeSlotRootNode(app, slot, false);
+    // During a budget-retry commit, preserve the existing root node until the replacement succeeds
+    const previousRootNode = options.isBudgetRetry ? this.findSlotRootNode(app, slot) : null;
+    if (!options.isBudgetRetry) {
+      this.disposeSlotRootNode(app, slot, false);
+    } else if (previousRootNode) {
+      previousRootNode.setEnabled(false);
+    }
 
     const meshesBefore = new Set<any>(scene.meshes);
     const transformNodesBefore = new Set<any>(scene.transformNodes);
 
-    const toolResultRaw = await aiAgent.executeToolCall('modeler_execute_babylon_code', {
-      description: `Asset Pack [${plan.packName}]: ${slot.name}`,
-      code: scriptCode,
-    });
+    let toolResultRaw: string;
+    try {
+      toolResultRaw = await aiAgent.executeToolCall('modeler_execute_babylon_code', {
+        description: `Asset Pack [${plan.packName}]: ${slot.name}`,
+        code: scriptCode,
+        budgetScope: 'new_meshes',
+        maxPolygonsOverride: maxPolygons,
+      });
 
-    // Check if tool returned an explicit error JSON payload
-    if (typeof toolResultRaw === 'string') {
-      try {
-        const parsed = JSON.parse(toolResultRaw);
-        if (parsed && parsed.error) {
-          throw new Error(String(parsed.error));
-        }
-      } catch (e: any) {
-        if (e instanceof Error && !e.message.toLowerCase().includes('json')) {
-          throw e;
+      // Check if tool returned an explicit error JSON payload
+      if (typeof toolResultRaw === 'string') {
+        try {
+          const parsed = JSON.parse(toolResultRaw);
+          if (parsed && parsed.error) {
+            throw new Error(String(parsed.error));
+          }
+        } catch (e: any) {
+          if (e instanceof Error && !e.message.toLowerCase().includes('json')) {
+            throw e;
+          }
         }
       }
+    } catch (execErr) {
+      if (previousRootNode && !previousRootNode.isDisposed()) {
+        previousRootNode.setEnabled(true);
+      }
+      throw execErr;
     }
 
     // Collect newly created visible user meshes and transform nodes
@@ -561,13 +734,58 @@ export class AssetPackRunner {
       for (const tn of newTransformNodes) {
         if (!tn.isDisposed()) tn.dispose(false, false);
       }
+      if (previousRootNode && !previousRootNode.isDisposed()) {
+        previousRootNode.setEnabled(true);
+      }
       throw new Error('Generated script executed without creating any visible 3D meshes.');
+    }
+
+    // Replacement succeeded — now safely dispose the previous root node if this was a budget retry
+    if (previousRootNode && !previousRootNode.isDisposed()) {
+      previousRootNode.setEnabled(true);
+      this.disposeSlotRootNode(app, slot, false);
     }
 
     // Ensure every new mesh is registered in service.importedMeshes
     for (const m of newMeshes) {
       if (!service.importedMeshes.includes(m)) {
         service.importedMeshes.push(m);
+      }
+    }
+
+    // Check per-asset polygon count and optionally apply Strict Auto-Decimate on final commit
+    const measureAssetPolys = (meshes: Mesh[]) => {
+      const stats = meshes
+        .filter((m) => !m.isDisposed())
+        .map((m) => ({
+          mesh: m,
+          name: m.name,
+          triangles: Math.floor(m.getTotalIndices() / 3),
+        }))
+        .sort((a, b) => b.triangles - a.triangles);
+      const total = stats.reduce((sum, item) => sum + item.triangles, 0);
+      return { stats, total };
+    };
+
+    let polyInfo = measureAssetPolys(newMeshes);
+    const toleranceLimit = Number.isFinite(policy.guardToleranceMultiplier)
+      ? Math.round(maxPolygons * policy.guardToleranceMultiplier)
+      : Infinity;
+    const willRetryBudget =
+      !!options.allowBudgetRetry &&
+      Number.isFinite(toleranceLimit) &&
+      polyInfo.total > toleranceLimit;
+
+    if (!willRetryBudget && policy.autoDecimateFallback && polyInfo.total > toleranceLimit) {
+      const decimated = await this.decimateAssetMeshesToBudget(
+        app,
+        slot.name,
+        newMeshes,
+        maxPolygons,
+        policy
+      );
+      if (decimated) {
+        polyInfo = measureAssetPolys(newMeshes);
       }
     }
 
@@ -578,7 +796,7 @@ export class AssetPackRunner {
     let maxX = -Infinity;
     let maxY = -Infinity;
     let maxZ = -Infinity;
-    let totalTriangles = 0;
+    const totalTriangles = polyInfo.total;
 
     for (const m of newMeshes) {
       m.computeWorldMatrix(true);
@@ -590,7 +808,6 @@ export class AssetPackRunner {
       if (bb.maximumWorld.x > maxX) maxX = bb.maximumWorld.x;
       if (bb.maximumWorld.y > maxY) maxY = bb.maximumWorld.y;
       if (bb.maximumWorld.z > maxZ) maxZ = bb.maximumWorld.z;
-      totalTriangles += Math.floor(m.getTotalIndices() / 3);
     }
 
     const centerX = Number.isFinite(minX) ? (minX + maxX) * 0.5 : 0;
@@ -648,7 +865,116 @@ export class AssetPackRunner {
     app.updateOutliner?.();
     app.updateSceneGUI?.();
     this.callbacks.onSlotUpdate?.(slot);
-    this.log(`Committed "${slot.name}" (${totalTriangles.toLocaleString()} tris, ${width}×${height}×${depth}m).`, 'success');
+    this.log(
+      `Committed "${slot.name}" (${totalTriangles.toLocaleString()} tris, ${width}×${height}×${depth}m).`,
+      'success'
+    );
+
+    const topOffenders = polyInfo.stats.slice(0, 5).map((item) => ({
+      name: item.name,
+      triangles: item.triangles,
+      sharePercent: totalTriangles > 0 ? Number(((item.triangles / totalTriangles) * 100).toFixed(1)) : 0,
+    }));
+
+    return {
+      totalTriangles,
+      needsBudgetOptimization: willRetryBudget,
+      toleranceLimit,
+      topOffenders,
+    };
+  }
+
+  private async decimateAssetMeshesToBudget(
+    app: any,
+    assetName: string,
+    meshes: Mesh[],
+    maxPolygons: number,
+    policy: AIPolygonBudgetPolicy
+  ): Promise<boolean> {
+    const sculptController = app?.service?.sculptController;
+    if (!sculptController || typeof sculptController.retopologizeMesh !== 'function') {
+      return false;
+    }
+
+    const stats = meshes
+      .filter((m) => m && !m.isDisposed())
+      .map((m) => ({ mesh: m, name: m.name, triangles: Math.floor(m.getTotalIndices() / 3) }))
+      .sort((a, b) => b.triangles - a.triangles);
+
+    const beforeTotal = stats.reduce((sum, item) => sum + item.triangles, 0);
+    const strictLimit = Math.round(maxPolygons * policy.guardToleranceMultiplier);
+    if (beforeTotal <= strictLimit) return false;
+
+    const targetTotal = Math.max(200, Math.round(maxPolygons * policy.autoDecimateTargetFraction));
+    const eligible = stats.filter((item) => item.triangles > 250);
+    const eligibleTotal = eligible.reduce((sum, item) => sum + item.triangles, 0);
+    const excess = beforeTotal - targetTotal;
+    if (eligible.length === 0 || eligibleTotal <= 0 || excess <= 0) return false;
+
+    let anyReduced = false;
+    for (const item of eligible) {
+      const proportionalDrop = Math.round(excess * (item.triangles / eligibleTotal));
+      if (proportionalDrop < 30) continue;
+      const minTarget = Math.max(120, Math.ceil(item.triangles * 0.08));
+      const meshTarget = Math.max(minTarget, item.triangles - proportionalDrop);
+      if (meshTarget >= item.triangles) continue;
+      try {
+        await sculptController.retopologizeMesh(item.mesh, meshTarget);
+        const afterMeshTris = Math.floor(item.mesh.getTotalIndices() / 3);
+        if (afterMeshTris < item.triangles) {
+          anyReduced = true;
+        }
+      } catch (err) {
+        console.warn(`[AssetPackRunner] Strict auto-decimate skipped "${item.name}":`, err);
+      }
+    }
+
+    if (anyReduced) {
+      const afterTotal = meshes
+        .filter((m) => m && !m.isDisposed())
+        .reduce((sum, m) => sum + Math.floor(m.getTotalIndices() / 3), 0);
+      this.log(
+        `Strict polygon budget: auto-decimated "${assetName}" from ${beforeTotal.toLocaleString()} to ${afterTotal.toLocaleString()} tris (limit: ${maxPolygons.toLocaleString()}).`,
+        'info'
+      );
+    }
+
+    return anyReduced;
+  }
+
+  private async applyStrictAutoDecimateToSlot(
+    app: any,
+    plan: AssetPackPlan,
+    slot: AssetPackSlot,
+    settings: AssetPackSettings
+  ): Promise<void> {
+    const { maxPolygons, policy } = this.getAssetPolygonBudget(app);
+    const rootNode = this.findSlotRootNode(app, slot);
+    if (!rootNode || rootNode.isDisposed()) return;
+
+    const childMeshes = rootNode
+      .getChildMeshes(false)
+      .filter((m): m is Mesh => m instanceof Mesh && !m.isDisposed());
+
+    if (policy.autoDecimateFallback && childMeshes.length > 0) {
+      const reduced = await this.decimateAssetMeshesToBudget(
+        app,
+        slot.name,
+        childMeshes,
+        maxPolygons,
+        policy
+      );
+      if (reduced) {
+        slot.triangles = childMeshes.reduce((sum, m) => sum + Math.floor(m.getTotalIndices() / 3), 0);
+        this.reflowLayout(app, plan.slots, settings);
+      }
+    }
+
+    slot.status = 'done';
+    slot.error = undefined;
+    app.updateOutliner?.();
+    app.updateSceneGUI?.();
+    this.callbacks.onSlotUpdate?.(slot);
   }
 
   /**

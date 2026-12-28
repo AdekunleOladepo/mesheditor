@@ -46,6 +46,7 @@ export * from './DecalTool';
 export * from './PaintTextureTool';
 export * from './CreateHeightmapTool';
 export * from './CheckZFightingTool';
+export * from './GameReadinessAuditTool';
 export * from './ManageGaussianSplatTool';
 export * from './MeshToSplatsTool';
 export * from './MiniCadTools';

@@ -629,6 +629,12 @@ export class HelpModalService {
       case 'open-ai-agent':
         this.openToolDialogFromHelp('dialog-ai-agent', 'AI Mesh Agent');
         break;
+      case 'open-parametric-generator':
+        this.openToolDialogFromHelp('dialog-parametric-generator', 'AI Parametric Generator');
+        break;
+      case 'open-game-readiness':
+        this.openToolDialogFromHelp('dialog-game-readiness', 'AI Game-Readiness Review');
+        break;
       case 'open-ai-texture':
         this.openToolDialogFromHelp('dialog-ai-texture', 'AI Texture Generator');
         break;

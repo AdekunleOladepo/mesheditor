@@ -198,6 +198,8 @@ export type AIAgentReasoningEffort = '' | 'low' | 'medium' | 'high';
 
 export type AI3DPipelineId = 'fast' | 'standard' | 'neural' | 'full' | 'custom';
 
+export type AIPolygonBudgetMode = 'soft' | 'balanced' | 'strict';
+
 export interface AIAgentTokenUsage {
   inputTokens: number;
   outputTokens: number;
@@ -220,6 +222,7 @@ export interface AIAgentEndpointConfig {
   outputTokenPricePerMillion?: number;
   maxIterations?: number;
   maxPolygons?: number;
+  polygonBudgetMode?: AIPolygonBudgetMode;
   createTextures?: boolean;
   createNormalMaps?: boolean;
   visualCritique?: boolean;
@@ -324,6 +327,7 @@ export interface MeshEditorProjectData {
     pathExtrusion?: any[];
     pathWays?: any[];
     heightmap?: any;
+    parametricGenerator?: any;
     [key: string]: any;
   };
 }

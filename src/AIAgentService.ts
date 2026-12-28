@@ -33,6 +33,7 @@ import {
   AIAgentSkillDefinition,
   AIAgentTokenUsage,
   AIAgentToolExecutionStep,
+  AIPolygonBudgetMode,
   ImageGeneratorBackendId,
   ImageGeneratorProviderConfig,
   Neural3DBackendId,
@@ -74,6 +75,18 @@ export {
   resolveModelsEndpointUrl,
 } from './ai/LLMProviderAdapter';
 export type { AIProtocolInfo, EndpointPreset } from './ai/LLMProviderAdapter';
+import {
+  AI_POLYGON_BUDGET_POLICIES,
+  AIPolygonBudgetPolicy,
+  getPolygonBudgetPolicy,
+  normalizePolygonBudgetMode,
+} from './ai/polygonBudgetPolicy';
+export {
+  AI_POLYGON_BUDGET_POLICIES,
+  getPolygonBudgetPolicy,
+  normalizePolygonBudgetMode,
+} from './ai/polygonBudgetPolicy';
+export type { AIPolygonBudgetPolicy } from './ai/polygonBudgetPolicy';
 import {
   createDefaultNeural3DProviders,
   NEURAL_3D_PROTOCOL_DEFAULTS,
@@ -259,6 +272,7 @@ export const DEFAULT_AI_AGENT_CONFIG: AIAgentEndpointConfig = {
   reasoningEffort: '',
   maxIterations: 4,
   maxPolygons: 25000,
+  polygonBudgetMode: 'balanced',
   createTextures: true,
   createNormalMaps: true,
   visualCritique: false,
@@ -589,6 +603,7 @@ export class AIAgentService {
           typeof parsed.maxIterations === 'number' ? parsed.maxIterations : DEFAULT_AI_AGENT_CONFIG.maxIterations,
         maxPolygons:
           typeof parsed.maxPolygons === 'number' ? parsed.maxPolygons : DEFAULT_AI_AGENT_CONFIG.maxPolygons,
+        polygonBudgetMode: normalizePolygonBudgetMode(parsed.polygonBudgetMode),
         createTextures:
           typeof parsed.createTextures === 'boolean' ? parsed.createTextures : DEFAULT_AI_AGENT_CONFIG.createTextures,
         createNormalMaps:
@@ -1941,6 +1956,14 @@ export class AIAgentService {
     );
 
     const maxPoly = typeof this.config.maxPolygons === 'number' ? this.config.maxPolygons : 25000;
+    const budgetPolicy = getPolygonBudgetPolicy(this.config.polygonBudgetMode);
+    const targetPlanPoly = Math.round(maxPoly * 0.85);
+    const budgetEnforcementNote =
+      budgetPolicy.mode === 'strict'
+        ? `Enforcement is **Strict (+ Auto-Decimate)**: stay strictly at or below **${maxPoly.toLocaleString()}** triangles (target ~**${targetPlanPoly.toLocaleString()}**). Runaway tessellation is clamped and any remaining overrun will be auto-decimated.`
+        : budgetPolicy.mode === 'balanced'
+          ? `Enforcement is **Balanced (+20% Guard)**: aim for **~${targetPlanPoly.toLocaleString()}** triangles (ceiling **${maxPoly.toLocaleString()}**). Exceeding by >20% triggers a mandatory optimization pass.`
+          : `Enforcement is **Soft (Guidance Only)**: aim for **~${targetPlanPoly.toLocaleString()}** triangles (target ceiling **${maxPoly.toLocaleString()}**).`;
     const createTextures = this.config.createTextures !== false;
     const createNormalMaps = this.config.createNormalMaps !== false && createTextures;
 
@@ -2013,8 +2036,10 @@ When requested to create complex organic figures, creatures, statues, busts, mon
 2. **Descriptive Naming**: Give every created mesh and PBR material a meaningful name (e.g., \`"Tower_CurtainWall"\`, \`"Stone_Base_PBR"\`).
 ${textureRule}
 4. **Polygon Budget & Proportional Density**:
-   - Maximum Polygon Budget: **up to ${maxPoly.toLocaleString()} triangles**.
-   - Give primary volumes **50–65%**, secondary parts **25–35%**, and small details/foliage **< 10–15%** (use \`tessellation: 6–8\`, \`createTree\`, or \`createFoliageCluster\` so small parts never consume the budget).
+   - Maximum Polygon Budget: **up to ${maxPoly.toLocaleString()} triangles**. ${budgetEnforcementNote}
+   - Give primary volumes **50–65%**, secondary parts **25–35%**, and small details/foliage **< 10–15%**.
+   - **Avoid Quadratic Polygon Traps**: \`MeshBuilder.CreateTorus\` scales as \`2 × tessellation²\` (keep rings at \`tessellation: 16–28\` or combine stacked moldings into a single \`createLathe\` profile); keep repeated small spheres/beads/bubbles/rivets at \`segments: 6–8\`; keep repeated scrollwork/strands (\`createTube\`) at \`tessellation: 5–6\` with sparse points; keep \`createLathe\` profiles concise (\`16–36\` points, \`tessellation: 24–48\`).
+   - **Self-Check in Script**: \`MAX_POLYGONS\`, \`getPolyCount(mesh?)\`, and \`getRemainingPolyBudget()\` are in scope — verify total triangles stay within \`MAX_POLYGONS\` before returning.
 5. **Clean Double-Sided PBR & Zero Z-Fighting**:
    - Materials from \`createPBRMaterial\` are already double-sided (\`backFaceCulling = false\`). Never combine \`sideOrientation: Mesh.DOUBLESIDE\` on closed solids with \`backFaceCulling = false\`.
    - Offset surface panels, windows, trims, and rugs by \`0.01–0.03m\` along the face normal (or use \`facetInset\` / \`createWallWithOpenings\`) to prevent Z-fighting.
@@ -2043,8 +2068,8 @@ ${textureRule}
    - **Complex Multi-Part Planning**: For multi-part characters, creatures, or buildings, call \`modeler_plan_model\` first to verify proportional hierarchy, vertical grounding, and per-part polygon budgets.
 5. **Concise Summary at the End**: When all tool calls are completed, explain concisely to the user what you built or updated.
 6. **Polygon Budget & Proportional Density (Game Asset)**:
-   - Maximum Polygon Budget: **up to ${maxPoly.toLocaleString()} triangles**.
-   - **Proportional Density Rule**: Primary volumes (torso, head, main walls, roof) must receive **50–65%** of the polygon budget; Secondary parts (limbs, columns, arches) **25–35%**; Tertiary details (eyes, pupils, buttons, bolts, rivets, fingers) **< 10–15%**. NEVER give a small detail (such as an eye) more triangles than the torso or main body! Use \`detailTier: "tertiary"\` or low \`segments\` (6–8) on small spheres/cylinders.
+   - Maximum Polygon Budget: **up to ${maxPoly.toLocaleString()} triangles**. ${budgetEnforcementNote}
+   - **Proportional Density Rule**: Primary volumes (torso, head, main walls, roof) must receive **50–65%** of the polygon budget; Secondary parts (limbs, columns, arches) **25–35%**; Tertiary details (eyes, pupils, buttons, bolts, rivets, fingers) **< 10–15%**. NEVER give a small detail (such as an eye) more triangles than the torso or main body! Use \`detailTier: "tertiary"\` or low \`segments\` (6–8) on small spheres/cylinders, keep \`CreateTorus\` at \`tessellation: 16–28\` (it grows as \`2 × tessellation²\`), and check \`getPolyCount()\` against \`MAX_POLYGONS\` in scripts.
    - **Maximum Polygons (${maxPoly.toLocaleString()})**: Do NOT exceed this limit! Use \`modeler_retopologize_mesh\` ONLY when a high-poly organic sculpt, SDF mesh, or neural 3D asset exceeds the budget. Do NOT decimate clean parametric architectural meshes (\`modeler_create_column\`, \`modeler_create_stairs\`, \`modeler_create_wall\`, \`modeler_create_arch\`, \`modeler_create_molding\`, \`modeler_create_roof\`) unless total scene polygons actually exceed \`${maxPoly.toLocaleString()}\`.
 7. **Double-Sided Materials & Geometries Mandate**: ALWAYS ensure materials are double-sided (\`backFaceCulling = false\` and \`twoSidedLighting = true\`). Do NOT combine \`sideOrientation: Mesh.DOUBLESIDE\` on closed solids (\`ExtrudePolygon\`, \`ExtrudeShape\`, \`CreateBox\`, \`CreateLathe\`) with \`backFaceCulling = false\`, as duplicating faces at identical coordinates causes self-Z-fighting.
 8. **Zero Z-Fighting & Texture Bleeding Mandate**:
@@ -2919,7 +2944,29 @@ ${executionRulesSection}`;
 
     const executedSteps: AIAgentToolExecutionStep[] = [];
     const maxIterations = Math.max(1, Math.min(25, this.getEffectiveMaxIterations()));
+    const maxPolyBudget = typeof this.config.maxPolygons === 'number' ? this.config.maxPolygons : 25000;
+    const budgetPolicy = getPolygonBudgetPolicy(this.config.polygonBudgetMode);
+    const countMeshTris = (m: Mesh): number =>
+      !m || m.isDisposed() || this.service.isEditorHelper(m) || isGaussianSplatMesh(m)
+        ? 0
+        : Math.floor(m.getTotalIndices() / 3);
+    const preRunTriangles = Array.from(meshesBeforeRun).reduce((sum, m) => sum + countMeshTris(m), 0);
+    const collectPolyStats = (onlyNew: boolean) => {
+      const items: Array<{ mesh: Mesh; name: string; triangles: number }> = [];
+      for (const m of this.service.importedMeshes) {
+        if (!m || m.isDisposed() || !m.isEnabled() || this.service.isEditorHelper(m) || isGaussianSplatMesh(m)) {
+          continue;
+        }
+        if (onlyNew && meshesBeforeRun.has(m)) continue;
+        const tris = Math.floor(m.getTotalIndices() / 3);
+        items.push({ mesh: m, name: m.name, triangles: tris });
+      }
+      items.sort((a, b) => b.triangles - a.triangles);
+      const totalTriangles = items.reduce((sum, item) => sum + item.triangles, 0);
+      return { items, totalTriangles };
+    };
     let critiqueCompleted = false;
+    let polygonBudgetGuardCompleted = false;
     let zFightingCheckCompleted = false;
     let missingToolNudges = 0;
     const MAX_MISSING_TOOL_NUDGES = 2;
@@ -3349,6 +3396,55 @@ ${actionHint} If the model is already clean, well-proportioned, and complete, re
           continue;
         }
 
+        // Automatic Polygon Budget Guard (runs in Balanced > +20% and Strict > +5%, even without Visual Critique)
+        if (
+          Number.isFinite(budgetPolicy.guardToleranceMultiplier) &&
+          !polygonBudgetGuardCompleted &&
+          hasSuccessfulMutation &&
+          iteration + 1 < maxIterations
+        ) {
+          const checkOnlyNew = mode !== 'replace_scene' && preRunTriangles > maxPolyBudget;
+          const polyStats = collectPolyStats(checkOnlyNew);
+          const guardLimit = Math.round(maxPolyBudget * budgetPolicy.guardToleranceMultiplier);
+          if (polyStats.totalTriangles > guardLimit && polyStats.items.length > 0) {
+            polygonBudgetGuardCompleted = true;
+            const ratio = Number((polyStats.totalTriangles / Math.max(1, maxPolyBudget)).toFixed(2));
+            const topOffenders = polyStats.items.slice(0, 5).map((item) => ({
+              name: item.name,
+              triangles: item.triangles,
+              sharePercent: Number(((item.triangles / Math.max(1, polyStats.totalTriangles)) * 100).toFixed(1)),
+            }));
+            const isScriptFirstGuard = this.getActivePipeline() === 'fast';
+
+            options.onStatus?.(
+              `Polygon budget exceeded (${polyStats.totalTriangles.toLocaleString()} / ${maxPolyBudget.toLocaleString()} tris, ${ratio}x) — requesting AI optimization...`
+            );
+
+            if (assistantContent) {
+              apiMessages.push({
+                role: 'assistant',
+                content: assistantContent,
+              });
+            }
+
+            const fixInstructions = isScriptFirstGuard
+              ? 'Call `modeler_execute_babylon_code` NOW to optimize ONLY the heaviest mesh(es) above (keep well-budgeted parts and existing PBR materials intact). Reduce radial/profile tessellation, replace dense `CreateTorus` stacks with a single `createLathe` profile, lower sphere/rivet `segments` to `6–8`, or call `await retopologizeMesh(getMesh(name), { mode: "decimate", targetTriangles })`. Verify `getPolyCount() <= MAX_POLYGONS` before returning.'
+              : 'Call `modeler_execute_babylon_code` or `modeler_retopologize_mesh` NOW to optimize ONLY the heaviest mesh(es) above while preserving overall silhouette and PBR materials so total scene triangles fall within the budget.';
+
+            apiMessages.push({
+              role: 'user',
+              content: `[POLYGON BUDGET EXCEEDED — OPTIMIZATION REQUIRED]
+Your current 3D scene has **${polyStats.totalTriangles.toLocaleString()} triangles** (${ratio}x the **${maxPolyBudget.toLocaleString()}** triangle limit; enforcement mode: **${budgetPolicy.label}**, tolerance limit: ${guardLimit.toLocaleString()} tris).
+
+Top Polygon Consumers:
+${JSON.stringify(topOffenders, null, 2)}
+
+${fixInstructions}`,
+            });
+            continue;
+          }
+        }
+
         // Automatic Z-Fighting & Texture Bleeding Geometry Check (zero extra LLM calls when clean)
         if (
           enableZFightingCheck &&
@@ -3394,6 +3490,76 @@ Fix EVERY issue listed above NOW using the appropriate \`modeler_*\` tools:
       this.service.importedMeshes = this.service.importedMeshes.filter(
         (m) => !this.service.isEditorHelper(m) && !m.isDisposed()
       );
+
+      // Strict Mode Fallback: Auto-decimate heaviest meshes via QEM if scene still exceeds polygon budget
+      const hadAnyMutation = executedSteps.some((s) => !s.isError && !READ_ONLY_TOOLS.has(s.toolName));
+      if (budgetPolicy.autoDecimateFallback && hadAnyMutation) {
+        const strictOnlyNew = mode !== 'replace_scene';
+        const preDecimateStats = collectPolyStats(strictOnlyNew);
+        const strictLimit = Math.round(maxPolyBudget * budgetPolicy.guardToleranceMultiplier);
+        if (preDecimateStats.totalTriangles > strictLimit) {
+          const targetTotal = Math.max(200, Math.round(maxPolyBudget * budgetPolicy.autoDecimateTargetFraction));
+          const eligible = preDecimateStats.items.filter((item) => item.triangles > 250);
+          const eligibleTotal = eligible.reduce((sum, item) => sum + item.triangles, 0);
+          const excess = preDecimateStats.totalTriangles - targetTotal;
+
+          if (eligible.length > 0 && eligibleTotal > 0 && excess > 0) {
+            options.onStatus?.(
+              `Strict polygon budget: auto-decimating scene (${preDecimateStats.totalTriangles.toLocaleString()} -> ~${targetTotal.toLocaleString()} tris)...`
+            );
+            const autoStart = Date.now();
+            const decimatedReport: Array<{ name: string; before: number; after: number }> = [];
+
+            for (const item of eligible) {
+              const proportionalDrop = Math.round(excess * (item.triangles / eligibleTotal));
+              if (proportionalDrop < 30) continue;
+              const minTarget = Math.max(120, Math.ceil(item.triangles * 0.08));
+              const meshTarget = Math.max(minTarget, item.triangles - proportionalDrop);
+              if (meshTarget >= item.triangles) continue;
+
+              try {
+                await this.service.sculptController.retopologizeMesh(item.mesh, meshTarget);
+                const afterTris = countMeshTris(item.mesh);
+                if (afterTris < item.triangles) {
+                  decimatedReport.push({
+                    name: item.name,
+                    before: item.triangles,
+                    after: afterTris,
+                  });
+                }
+              } catch (decErr) {
+                console.warn(`[AIAgentService] Strict auto-decimate skipped "${item.name}":`, decErr);
+              }
+            }
+
+            if (decimatedReport.length > 0) {
+              const postDecimateStats = collectPolyStats(strictOnlyNew);
+              const autoStep: AIAgentToolExecutionStep = {
+                id: `step_auto_decimate_${Date.now()}`,
+                toolName: 'auto_decimate_budget',
+                args: {
+                  mode: budgetPolicy.mode,
+                  maxPolygons: maxPolyBudget,
+                  targetTriangles: targetTotal,
+                },
+                result: JSON.stringify({
+                  status: 'ok',
+                  mode: budgetPolicy.mode,
+                  beforeTriangles: preDecimateStats.totalTriangles,
+                  afterTriangles: postDecimateStats.totalTriangles,
+                  maxPolygons: maxPolyBudget,
+                  decimatedMeshes: decimatedReport,
+                  message: `Auto-decimated ${decimatedReport.length} mesh(es) from ${preDecimateStats.totalTriangles.toLocaleString()} to ${postDecimateStats.totalTriangles.toLocaleString()} triangles to enforce Strict polygon budget (${maxPolyBudget.toLocaleString()} tris).`,
+                }),
+                isError: false,
+                durationMs: Date.now() - autoStart,
+              };
+              executedSteps.push(autoStep);
+              options.onStep?.(autoStep);
+            }
+          }
+        }
+      }
 
       const meshesAfterRun = new Set(this.service.importedMeshes);
       const newlyCreatedMeshes = Array.from(meshesAfterRun).filter((m) => !meshesBeforeRun.has(m));

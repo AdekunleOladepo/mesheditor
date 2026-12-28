@@ -10,6 +10,12 @@ const DB_VERSION = 1;
 const STORE_NAME = 'prompt_history';
 const MAX_HISTORY_ENTRIES = 100;
 
+export interface PromptHistoryStoreOptions {
+  dbName?: string;
+  storeName?: string;
+  maxEntries?: number;
+}
+
 /**
  * IndexedDB-backed store for AI prompt history (text + attached images),
  * with an in-memory cache for synchronous ArrowUp/ArrowDown paging and
@@ -19,6 +25,15 @@ export class PromptHistoryStore {
   private entries: PromptHistoryEntry[] = [];
   private initPromise: Promise<PromptHistoryEntry[]> | null = null;
   private db: IDBDatabase | null = null;
+  private readonly dbName: string;
+  private readonly storeName: string;
+  private readonly maxEntries: number;
+
+  constructor(options: PromptHistoryStoreOptions = {}) {
+    this.dbName = options.dbName || DB_NAME;
+    this.storeName = options.storeName || STORE_NAME;
+    this.maxEntries = options.maxEntries || MAX_HISTORY_ENTRIES;
+  }
 
   public async init(): Promise<PromptHistoryEntry[]> {
     if (this.initPromise) {
@@ -61,8 +76,8 @@ export class PromptHistoryStore {
     }
     this.entries.push(entry);
 
-    if (this.entries.length > MAX_HISTORY_ENTRIES) {
-      const overflow = this.entries.splice(0, this.entries.length - MAX_HISTORY_ENTRIES);
+    if (this.entries.length > this.maxEntries) {
+      const overflow = this.entries.splice(0, this.entries.length - this.maxEntries);
       for (const old of overflow) {
         if (old.id !== undefined) {
           await this.deleteEntryById(old.id);
@@ -80,11 +95,11 @@ export class PromptHistoryStore {
     }
     return new Promise((resolve) => {
       try {
-        const req = indexedDB.open(DB_NAME, DB_VERSION);
+        const req = indexedDB.open(this.dbName, DB_VERSION);
         req.onupgradeneeded = () => {
           const db = req.result;
-          if (!db.objectStoreNames.contains(STORE_NAME)) {
-            const store = db.createObjectStore(STORE_NAME, {
+          if (!db.objectStoreNames.contains(this.storeName)) {
+            const store = db.createObjectStore(this.storeName, {
               keyPath: 'id',
               autoIncrement: true,
             });
@@ -108,13 +123,13 @@ export class PromptHistoryStore {
 
     return new Promise((resolve) => {
       try {
-        const tx = db.transaction(STORE_NAME, 'readonly');
-        const store = tx.objectStore(STORE_NAME);
+        const tx = db.transaction(this.storeName, 'readonly');
+        const store = tx.objectStore(this.storeName);
         const req = store.getAll();
         req.onsuccess = () => {
           const rows = Array.isArray(req.result) ? req.result : [];
           rows.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
-          this.entries = rows.slice(-MAX_HISTORY_ENTRIES);
+          this.entries = rows.slice(-this.maxEntries);
           resolve(this.entries);
         };
         req.onerror = () => resolve(this.entries);
@@ -130,8 +145,8 @@ export class PromptHistoryStore {
 
     return new Promise((resolve) => {
       try {
-        const tx = db.transaction(STORE_NAME, 'readwrite');
-        const store = tx.objectStore(STORE_NAME);
+        const tx = db.transaction(this.storeName, 'readwrite');
+        const store = tx.objectStore(this.storeName);
         const req = store.add(entry);
         req.onsuccess = () => {
           resolve(typeof req.result === 'number' ? req.result : undefined);
@@ -149,8 +164,8 @@ export class PromptHistoryStore {
 
     await new Promise<void>((resolve) => {
       try {
-        const tx = db.transaction(STORE_NAME, 'readwrite');
-        const store = tx.objectStore(STORE_NAME);
+        const tx = db.transaction(this.storeName, 'readwrite');
+        const store = tx.objectStore(this.storeName);
         const req = store.delete(id);
         req.onsuccess = () => resolve();
         req.onerror = () => resolve();

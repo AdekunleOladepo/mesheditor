@@ -955,8 +955,12 @@ export class AssetPackEditorTool extends AbstractEditorTool {
       metaText.className = 'tool-sublabel';
       const dims = slot.boundsSize || slot.targetSize;
       const dimLabel = `${dims[0].toFixed(1)}×${dims[1].toFixed(1)}×${dims[2].toFixed(1)}m`;
+      const maxPolyBudget = app.service?.aiAgent?.getConfig?.()?.maxPolygons ?? 25000;
       const triLabel = typeof slot.triangles === 'number' ? ` · ${slot.triangles.toLocaleString()} tris` : '';
       metaText.textContent = `${slot.category} · ${dimLabel}${triLabel}`;
+      if (typeof slot.triangles === 'number') {
+        metaText.title = `Per-asset polygon budget: ${slot.triangles.toLocaleString()} / ${maxPolyBudget.toLocaleString()} tris`;
+      }
       metaRow.appendChild(metaText);
 
       const actionBtns = document.createElement('div');

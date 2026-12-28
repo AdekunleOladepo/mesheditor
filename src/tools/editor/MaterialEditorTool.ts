@@ -263,6 +263,21 @@ export class MaterialEditorTool extends AbstractEditorTool {
     this.getEl<HTMLButtonElement>(app, 'btnActiveMaterialNew')?.addEventListener('click', createForSelected);
     this.getEl<HTMLButtonElement>(app, 'btnNoMatCreatePbr')?.addEventListener('click', createForSelected);
 
+    this.getEl<HTMLButtonElement>(app, 'btnActiveMaterialEditPbr')?.addEventListener('click', () => {
+      const mat = app?.service?.getSelectedMaterial?.();
+      if (!mat) {
+        app?.showToast?.('Select a mesh with an active material to edit.', 'warning');
+        return;
+      }
+      app.openMaterialEditorModal?.(mat, {
+        title: `Edit PBR Material — ${mat.name}`,
+        onApplied: () => {
+          this.syncAllUI(app);
+          app.renderActiveMaterialTextures?.();
+        },
+      });
+    });
+
     this.getEl<HTMLButtonElement>(app, 'btnActiveMaterialOpenAI')?.addEventListener('click', () => {
       const mat = app?.service?.getSelectedMaterial?.();
       this.setMode(app, mat ? 'modify' : 'create');
@@ -667,6 +682,26 @@ export class MaterialEditorTool extends AbstractEditorTool {
 
       const utilGroup = document.createElement('div');
       utilGroup.className = 'material-library-util-actions';
+
+      const btnEditMat = document.createElement('button');
+      btnEditMat.type = 'button';
+      btnEditMat.className = 'tool-btn-xs material-library-btn-icon';
+      btnEditMat.title = `Edit PBR properties & textures of "${item.name}"`;
+      btnEditMat.setAttribute('aria-label', `Edit ${item.name}`);
+      btnEditMat.innerHTML = '<i class="app-icon" data-lucide="pencil"></i>';
+      btnEditMat.addEventListener('click', () => {
+        const mat = service?.getMaterialByUniqueId?.(item.uniqueId);
+        if (mat) {
+          app.openMaterialEditorModal?.(mat, {
+            title: `Edit PBR Material — ${mat.name}`,
+            onApplied: () => {
+              this.syncAllUI(app);
+              app.renderActiveMaterialTextures?.();
+            },
+          });
+        }
+      });
+      utilGroup.appendChild(btnEditMat);
 
       if (hasTargetMesh) {
         const btnDupOnly = document.createElement('button');

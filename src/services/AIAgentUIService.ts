@@ -1,5 +1,6 @@
 import { marked } from 'marked';
 import { AI_PROTOCOL_INFO, resolveProtocol } from '../AIAgentService';
+import { CircleToEditCaptureResult, CircleToEditController } from '../ai/CircleToEditController';
 import { AI_CHAT_EMPTY_HTML } from '../template';
 import {
   AI_QUICK_PROMPTS,
@@ -26,12 +27,16 @@ export class AIAgentUIService {
   private tokenCostPopoverEl: HTMLElement | null = null;
   public syncAIAgentImageGenUI: (() => void) | null = null;
   public readonly promptHistoryStore = new PromptHistoryStore();
+  public readonly circleToEdit: CircleToEditController;
   private promptHistoryCursor: number = -1;
   private promptHistoryDraft: { prompt: string; images: string[] } | null = null;
 
-  constructor(private readonly app: MeshEditorAppHost) {}
+  constructor(private readonly app: MeshEditorAppHost) {
+    this.circleToEdit = new CircleToEditController(app);
+  }
 
   public dispose(): void {
+    this.circleToEdit.dispose();
     this.stopSpeechRecognition();
     this.hideStepErrorPopover();
     this.stepErrorPopoverEl?.remove();
@@ -370,6 +375,11 @@ export class AIAgentUIService {
       } else {
         this.app.showToast('Could not capture viewport image.', 'warning');
       }
+    });
+
+    this.app.getElement('btnAICircleToEdit')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.circleToEdit.toggle();
     });
 
     promptInput?.addEventListener('paste', (e: ClipboardEvent) => {
@@ -1645,7 +1655,41 @@ export class AIAgentUIService {
     popover.style.top = `${Math.round(top)}px`;
   }
 
+  public async applyCircleToEditSubmission(
+    payload: CircleToEditCaptureResult,
+    autoRun: boolean = false
+  ): Promise<void> {
+    if (payload.annotatedImageDataUrl) {
+      this.aiPendingImages.push(payload.annotatedImageDataUrl);
+      this.renderAIAttachments();
+    }
+
+    const actionModeSelect = this.app.getElement<HTMLSelectElement>('aiActionModeSelect');
+    if (actionModeSelect) {
+      actionModeSelect.value = 'create_or_update';
+    }
+
+    const promptInput = this.app.getElement<HTMLTextAreaElement>('aiPromptInput');
+    if (autoRun) {
+      if (promptInput) {
+        promptInput.value = this.isAIGenerating ? payload.prompt : '';
+        promptInput.focus();
+      }
+      await this.runAIAgentPrompt(payload.prompt);
+    } else {
+      if (promptInput) {
+        promptInput.value = payload.prompt;
+        promptInput.focus();
+      }
+      this.app.showToast(
+        `Attached Circle-to-Edit snapshot (${payload.regions.length} mark${payload.regions.length === 1 ? '' : 's'}).`,
+        'info'
+      );
+    }
+  }
+
   public resetForNewScene(): void {
+    this.circleToEdit.deactivate();
     this.app.service.aiAgent.clearChatHistory();
     this.promptHistoryCursor = -1;
     this.promptHistoryDraft = null;

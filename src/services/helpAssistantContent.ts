@@ -17,6 +17,8 @@ export type HelpActionId =
   | 'open-decal'
   | 'open-ai-settings'
   | 'open-ai-agent'
+  | 'open-parametric-generator'
+  | 'open-game-readiness'
   | 'open-ai-texture'
   | 'open-prompt-guide'
   | 'open-file'
@@ -270,8 +272,8 @@ export const HELP_TOUR_STEPS: HelpTourStep[] = [
     fallbackSelector: '#rightSidebarHost',
     placement: 'left',
     description:
-      'Once your AI provider is configured in Settings, use AI Mesh Agent to build scenes from text prompts, attach reference images, or select an existing mesh and ask the AI to refine, re-proportion, or texture it.',
-    tip: 'Use Up/Down arrow keys in the prompt box to recall previous prompts, or paste reference images with Cmd/Ctrl+V.',
+      'Once your AI provider is configured in Settings, use AI Mesh Agent to build scenes from text prompts, attach reference images, click the Circle-to-Edit pencil icon to draw circles/boxes/arrows directly over 3D surfaces, or select an existing mesh and ask the AI to refine, re-proportion, or texture it.',
+    tip: 'Use Up/Down arrow keys in the prompt box to recall previous prompts, paste reference images with Cmd/Ctrl+V, or configure Soft/Balanced/Strict polygon budgets in AI Settings.',
     prepare: {
       activateDialogId: 'dialog-ai-agent',
     },
@@ -300,7 +302,7 @@ export const HELP_TOUR_STEPS: HelpTourStep[] = [
     fallbackSelector: '#dockToolBar',
     placement: 'left',
     description:
-      'Creation holds your core 3D modeling tools: AI Mesh Agent, AI Asset Pack, Create Mesh, Facet & Vertex Editor, Figure Sculpt & Retopo, Constructive Solid Geometry (CSG), and Gaussian Splatting.',
+      'Creation holds your core 3D modeling tools: AI Mesh Agent, AI Asset Pack, AI Parametric Generator (Prompt-to-Sliders), Create Mesh, Facet & Vertex Editor, Figure Sculpt & Retopo, Constructive Solid Geometry (CSG), and Gaussian Splatting.',
     tip: 'Click any icon in the category strip at the top of the dock to browse that category without losing your open panel.',
     prepare: {
       selectDockCategory: 'Creation',
@@ -375,8 +377,8 @@ export const HELP_TOUR_STEPS: HelpTourStep[] = [
     fallbackSelector: '#dockToolBar',
     placement: 'left',
     description:
-      'Generic contains Mesh Properties (exact numeric position, rotation, scale, pivot, and triangle stats) and Scene & Environment (lighting, skybox, shadows, and ambient reflections).',
-    tip: 'Use Mesh Properties whenever you need exact numeric dimensions or want to inspect polygon counts.',
+      'Generic contains Mesh Properties (exact numeric position, rotation, scale, pivot, and triangle stats), AI Game-Readiness Review (0–100 engine preflight scorecard, 1-click Auto-Fixes & AI Visual Critique), and Scene & Environment (lighting, skybox, shadows, and ambient reflections).',
+    tip: 'Run AI Game-Readiness Review before exporting to Unity, Godot, WebGL, or VR to catch draw calls, missing UVs, ungrounded pivots, and oversized textures in seconds.',
     prepare: {
       selectDockCategory: 'Generic',
     },
@@ -996,10 +998,10 @@ export const HELP_ASSISTANT_TOPICS: HelpTopicDefinition[] = [
         id: 'btnOpenPromptHelpFromGeneralHelp',
       },
     ],
-    keywords: ['ai', 'generate', 'text to 3d', 'image to 3d', 'prompt', 'photo', 'voice', 'mic', 'examples', 'quick prompts', 'visual check'],
+    keywords: ['ai', 'generate', 'text to 3d', 'image to 3d', 'prompt', 'photo', 'voice', 'mic', 'examples', 'quick prompts', 'visual check', 'parametric', 'sliders', 'blueprint', 'asset pack', 'polygon budget'],
     sections: [
       {
-        title: '3 Simple Ways to Ask the AI',
+        title: '4 Simple Ways to Create with AI',
         icon: 'wand-2',
         layout: 'grid',
         items: [
@@ -1018,11 +1020,12 @@ export const HELP_ASSISTANT_TOPICS: HelpTopicDefinition[] = [
               'Often a picture works even better than text! Click the <strong>Image icon</strong>, paste with <kbd>Cmd+V</kbd>, or drag &amp; drop a reference photo straight into the chat box, then say <em>"Build this in 3D"</em>.',
           },
           {
-            title: 'Speak Your Request',
-            badge: 'Voice Input',
-            icon: 'mic',
+            title: 'Prompt-to-Sliders (AI Parametric Generator)',
+            badge: 'Zero-Token Variations',
+            icon: 'sliders-horizontal',
             descriptionHtml:
-              'Click the <strong>Microphone icon</strong> in the AI panel and describe your model out loud—great when brainstorming on a tablet or laptop.',
+              'Want a reusable generator instead of a one-off mesh? Open <strong>Tools → Creation → AI Parametric Generator</strong> to try 4 offline starters (Watchtower, Sci-Fi Crate, Pine Tree, Sword) or prompt a custom blueprint with live sliders, toggles, colors, and Material Library slots. Drag sliders in real time with zero extra LLM calls, click <strong>Stamp Variant</strong> for modular sets, or export <code>.parametric.json</code>.',
+            actions: [{ action: 'open-parametric-generator', label: 'Open AI Parametric Generator', icon: 'sliders-horizontal' }],
           },
           {
             title: 'Batch-Generate an Entire Asset Pack',
@@ -1084,7 +1087,7 @@ export const HELP_ASSISTANT_TOPICS: HelpTopicDefinition[] = [
         variant: 'secondary',
       },
     ],
-    keywords: ['collaborate', 'update', 'refine', 'iterate', 'select', '3d view', 'camera', 'screenshot', 'undo', 'ai texture', 'ai material', 'material library', 'weathering', 'modify with ai'],
+    keywords: ['collaborate', 'update', 'refine', 'iterate', 'select', '3d view', 'camera', 'screenshot', 'undo', 'ai texture', 'ai material', 'material library', 'weathering', 'modify with ai', 'circle to edit', 'annotate', 'draw', 'arrow'],
     sections: [
       {
         title: 'The Co-Creation Workflow',
@@ -1099,18 +1102,18 @@ export const HELP_ASSISTANT_TOPICS: HelpTopicDefinition[] = [
               'Make sure the mode dropdown at the top of <strong>AI Mesh Agent</strong> is set to <strong>Create / Update in Scene</strong> so the AI edits or adds to your existing work instead of clearing it.',
           },
           {
-            title: '2. Click Any Part, Then Ask',
-            badge: 'Targeted Edits',
-            icon: 'mouse-pointer',
+            title: '2. Circle-to-Edit Directly on the 3D Viewport',
+            badge: '3D Spatial Sketching',
+            icon: 'pencil',
             descriptionHtml:
-              'Select a mesh in the 3D viewport (or in <strong>Scene Objects</strong>) and write: <em>"Make the selected roof taller and give it dark slate tiles"</em> or <em>"Add 4 matching wooden chairs around this table"</em>.',
+              'Click the <strong>Pencil icon</strong> in <strong>AI Mesh Agent</strong> to draw freehand circles, boxes, or pointer arrows directly over any 3D surface. Mesh Editor raycasts your annotations into 3D world space (exact mesh names, coordinates, and surface normals) and sends the annotated screenshot + spatial context straight to the AI!',
           },
           {
-            title: '3. Show AI Your Camera Angle (+ 3D View)',
-            badge: 'Shared Eyes',
+            title: '3. Select Parts or Show Your Camera Angle (+ 3D View)',
+            badge: 'Targeted Edits',
             icon: 'camera',
             descriptionHtml:
-              'Orbit the camera so the area you want to fix is clearly visible, then tick <strong>+ 3D View</strong> (or click the <strong>Camera icon</strong>). Now when you say <em>"fix the gap on the front left"</em>, the AI sees your exact view!',
+              'Select a mesh in the viewport or tick <strong>+ 3D View</strong> (or click the <strong>Camera</strong> / <strong>Microphone</strong> icons) so the AI sees your exact angle when you say <em>"Make the selected roof taller with dark slate tiles"</em>.',
           },
           {
             title: '4. Mix Manual Tweaks + Undo Anytime',
@@ -1269,14 +1272,28 @@ export const HELP_ASSISTANT_TOPICS: HelpTopicDefinition[] = [
         icon: 'file-archive',
         variant: 'secondary',
       },
+      {
+        action: 'open-game-readiness',
+        label: 'AI Game-Readiness Review',
+        icon: 'shield-check',
+        variant: 'secondary',
+      },
     ],
-    keywords: ['compress', 'optimize', 'size', 'smaller', 'draco', 'decimate', 'reduce', 'polygons', 'webp', 'vram', 'memory', 'fast'],
+    keywords: ['compress', 'optimize', 'size', 'smaller', 'draco', 'decimate', 'reduce', 'polygons', 'webp', 'vram', 'memory', 'fast', 'game readiness', 'audit', 'preflight', 'draw calls', 'unity', 'godot', 'vr'],
     sections: [
       {
-        title: 'Why Are 3D Files So Big (and How to Shrink Them)?',
+        title: 'Why Are 3D Files So Big (and How to Optimize Them)?',
         icon: 'bar-chart-2',
         layout: 'grid',
         items: [
+          {
+            title: '0. Run AI Game-Readiness Review (Preflight & Auto-Fix)',
+            badge: '0–100 Score • 5 Profiles',
+            icon: 'shield-check',
+            descriptionHtml:
+              'Open <strong>Tools → Generic → AI Game-Readiness Review</strong> to benchmark triangles, draw calls, GPU VRAM, missing UVs, ungrounded pivots, negative scaling, and Z-fighting against Mobile/WebGL, Unity/Godot, PC/Console, VR/Quest, or UGC profiles. Apply 1-click Auto-Fixes or run a 4-angle + wireframe <strong>AI Visual Review</strong>.',
+            actions: [{ action: 'open-game-readiness', label: 'Open Game-Readiness Review', icon: 'shield-check' }],
+          },
           {
             title: '1. Clean & Draco-Compress on Export',
             badge: 'Up to 70–85% Smaller',
@@ -1452,7 +1469,7 @@ export const HELP_ASSISTANT_TOPICS: HelpTopicDefinition[] = [
             </tr>
             <tr>
               <td><span class="shortcut-tag">Cmd+S / Ctrl+S</span></td>
-              <td>Save full scene and editor state (<code>.babylon</code>)</td>
+              <td>Save full scene and editor state (<code>.babylon</code>) &mdash; <span class="shortcut-tag">Shift+Cmd+S / Ctrl+Shift+S</span> for Save As</td>
             </tr>
             <tr>
               <td><span class="shortcut-tag">Cmd+E / Ctrl+E</span></td>

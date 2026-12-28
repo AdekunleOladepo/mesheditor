@@ -1340,12 +1340,35 @@ export class WindowLayoutService {
     }
   }
 
+  /**
+   * Closes the Circle-to-Edit viewport annotation overlay and HUD whenever
+   * the user switches to another editor tool.
+   */
+  public closeCircleToEditIfSwitchingTo(targetDialogId?: string | null): void {
+    if (
+      targetDialogId === 'dialog-ai-agent' ||
+      targetDialogId === 'dialog-outliner'
+    ) {
+      return;
+    }
+    const circleToEdit = (this.app as any).aiAgentUI?.circleToEdit;
+    if (circleToEdit?.isActive?.()) {
+      circleToEdit.deactivate();
+    }
+  }
+
   public deactivateOtherExclusiveTools(exceptTool?: ToolInterface | null): void {
     if (
       exceptTool?.name !== 'character_animation' &&
       exceptTool?.dialogId !== 'dialog-character-animation'
     ) {
       this.stopCharacterAnimationPreviewIfSwitchingTo(exceptTool?.dialogId ?? null);
+    }
+    if (
+      exceptTool?.name !== 'ai_agent' &&
+      exceptTool?.dialogId !== 'dialog-ai-agent'
+    ) {
+      this.closeCircleToEditIfSwitchingTo(exceptTool?.dialogId ?? null);
     }
     for (const other of this.app.editorTools) {
       if (other !== exceptTool && other.isExclusive3DTool) {
@@ -1383,6 +1406,7 @@ export class WindowLayoutService {
         }
       }
       this.stopCharacterAnimationPreviewIfSwitchingTo(dialog.id);
+      this.closeCircleToEditIfSwitchingTo(dialog.id);
       if (this.app.isAIGenerating && tool?.isExclusive3DTool) {
         tool.onUpdateUI?.(this.app);
       } else {
@@ -1455,6 +1479,7 @@ export class WindowLayoutService {
 
     if (willOpen) {
       this.stopCharacterAnimationPreviewIfSwitchingTo(id);
+      this.closeCircleToEditIfSwitchingTo(id);
       this.bringDialogToFront(dialog);
       this.applyDialogMinimizedState(dialog, false);
       if (this.app.layoutMode === 'stackpanel' || this.app.layoutMode === 'dock') {
@@ -1503,6 +1528,7 @@ export class WindowLayoutService {
       if (!activeDialog.classList.contains('minimized')) {
         activeDialog.classList.add('active-focus');
         this.stopCharacterAnimationPreviewIfSwitchingTo(activeDialog.id);
+        this.closeCircleToEditIfSwitchingTo(activeDialog.id);
       }
       return;
     }
@@ -1523,6 +1549,7 @@ export class WindowLayoutService {
 
     if (!activeDialog.classList.contains('minimized')) {
       this.stopCharacterAnimationPreviewIfSwitchingTo(activeDialog.id);
+      this.closeCircleToEditIfSwitchingTo(activeDialog.id);
     }
 
     // If an exclusive 3D tool dialog is brought to front, make it the active 3D tool

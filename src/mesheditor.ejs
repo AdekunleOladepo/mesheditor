@@ -362,6 +362,56 @@
       <!-- 3D Babylon Canvas -->
       <canvas id="renderCanvas" tabindex="0"></canvas>
       <div id="selectionMarquee" class="selection-marquee" style="display: none;"></div>
+      <canvas id="circleToEditOverlayCanvas" class="circle-to-edit-overlay" style="display: none;" aria-label="Circle-to-Edit Viewport Annotation Canvas"></canvas>
+      <div id="circleToEditHud" class="circle-to-edit-hud" style="display: none;" role="region" aria-label="Circle-to-Edit Annotation Controls">
+        <div class="c2e-hud-row">
+          <span class="c2e-hud-badge"><i class="app-icon" data-lucide="pencil"></i> Circle-to-Edit</span>
+          <div class="c2e-hud-group" role="group" aria-label="Annotation Shape">
+            <button type="button" class="c2e-hud-btn active" data-c2e-tool="freehand" aria-pressed="true" title="Freehand Circle / Lasso">
+              <i class="app-icon" data-lucide="circle"></i><span>Circle</span>
+            </button>
+            <button type="button" class="c2e-hud-btn" data-c2e-tool="rect" aria-pressed="false" title="Box Region">
+              <i class="app-icon" data-lucide="square"></i><span>Box</span>
+            </button>
+            <button type="button" class="c2e-hud-btn" data-c2e-tool="arrow" aria-pressed="false" title="Pointer Arrow">
+              <i class="app-icon" data-lucide="arrow-right"></i><span>Arrow</span>
+            </button>
+          </div>
+          <div class="c2e-hud-colors" role="group" aria-label="Marker Color">
+            <button type="button" class="c2e-color-dot active" data-c2e-color="#ff3b30" style="background: #ff3b30;" title="Red" aria-label="Red" aria-pressed="true"></button>
+            <button type="button" class="c2e-color-dot" data-c2e-color="#f59e0b" style="background: #f59e0b;" title="Amber" aria-label="Amber" aria-pressed="false"></button>
+            <button type="button" class="c2e-color-dot" data-c2e-color="#06b6d4" style="background: #06b6d4;" title="Cyan" aria-label="Cyan" aria-pressed="false"></button>
+            <button type="button" class="c2e-color-dot" data-c2e-color="#22c55e" style="background: #22c55e;" title="Lime" aria-label="Lime" aria-pressed="false"></button>
+          </div>
+          <div class="c2e-hud-group">
+            <button type="button" class="c2e-hud-btn" id="btnC2EUndo" title="Undo Last Mark (Cmd/Ctrl+Z)" disabled>
+              <i class="app-icon" data-lucide="undo-2"></i>
+            </button>
+            <button type="button" class="c2e-hud-btn" id="btnC2EClear" title="Clear All Marks" disabled>
+              <i class="app-icon" data-lucide="trash-2"></i>
+            </button>
+            <button type="button" class="c2e-hud-btn c2e-btn-cancel" id="btnC2ECancel" title="Cancel (Esc)">
+              <i class="app-icon" data-lucide="x"></i>
+            </button>
+          </div>
+        </div>
+        <div class="c2e-hud-row c2e-hud-prompt-row">
+          <input
+            type="text"
+            id="circleToEditPromptInput"
+            class="tool-input c2e-prompt-input"
+            placeholder="Describe edit for marked area (e.g. 'Make grip thicker & add rivets')..."
+            aria-label="Edit instruction for marked viewport region"
+          />
+          <button type="button" class="tool-btn tool-btn-secondary c2e-action-btn" id="btnC2EAttach" title="Attach annotated image &amp; spatial coordinates to AI Mesh Agent without sending yet">
+            <i class="app-icon" data-lucide="image"></i><span>Attach</span>
+          </button>
+          <button type="button" class="tool-btn tool-btn-primary c2e-action-btn" id="btnC2ESend" title="Send annotated region directly to AI Mesh Agent (Enter)">
+            <i class="app-icon" data-lucide="send"></i><span>Send to AI</span>
+          </button>
+        </div>
+        <div class="c2e-hud-status" id="c2eHitSummary">Draw a circle, box, or arrow on any 3D surface</div>
+      </div>
       <div id="texturePaintStencilOverlay" class="texpaint-stencil-overlay" style="display: none;">
         <img id="texturePaintStencilOverlayImg" alt="Stencil Projection Overlay" />
       </div>
@@ -552,6 +602,7 @@
         <div id="stackpanelRightSidebar" class="stackpanel-sidebar">
         <%- include('./tools/editor/AIAgentEditorTool.ejs') %>
         <%- include('./tools/editor/AssetPackEditorTool.ejs') %>
+        <%- include('./tools/editor/ParametricGeneratorEditorTool.ejs') %>
         <%- include('./tools/editor/CreatePrimitiveEditorTool.ejs') %>
         <%- include('./tools/editor/MiniCadEditorTool.ejs') %>
         <%- include('./tools/editor/FacetEditorTool.ejs') %>
@@ -560,6 +611,7 @@
         <%- include('./tools/editor/PathExtrusionEditorTool.ejs') %>
         <%- include('./tools/editor/CSGEditorTool.ejs') %>
         <%- include('./tools/editor/MeshPropertiesEditorTool.ejs') %>
+        <%- include('./tools/editor/GameReadinessEditorTool.ejs') %>
         <%- include('./tools/editor/MaterialEditorTool.ejs') %>
         <%- include('./tools/editor/UVUnwrapEditorTool.ejs') %>
         <%- include('./tools/editor/BakingEditorTool.ejs') %>
@@ -1854,7 +1906,7 @@
                       id="aiMaxPolyInput"
                       class="ai-slider setting-range"
                       min="500"
-                      max="500000"
+                      max="1000000"
                       step="500"
                       value="25000"
                     />
@@ -1866,8 +1918,9 @@
                       <button type="button" class="ai-chip-btn" data-poly="100000">100K</button>
                       <button type="button" class="ai-chip-btn" data-poly="250000">250K</button>
                       <button type="button" class="ai-chip-btn" data-poly="500000">500K</button>
+                      <button type="button" class="ai-chip-btn" data-poly="1000000">1M</button>
                     </div>
-                    <div class="ai-slider-subtext">Target geometric complexity ceiling (500 to 500,000 polygons).</div>
+                    <div class="ai-slider-subtext">Target geometric complexity ceiling (500 to 1,000,000 polygons; applied per asset in Asset Packs).</div>
                   </div>
 
                   <div class="setting-item">
@@ -1891,6 +1944,21 @@
                       <button type="button" class="ai-chip-btn" data-iterations="20">20 (Deep)</button>
                     </div>
                     <div class="ai-slider-subtext">Maximum LLM tool-calling turns per request (1–25). Lower values keep generation fast.</div>
+                  </div>
+                </div>
+
+                <div class="setting-item" style="margin-top: 8px;">
+                  <div class="ai-slider-header">
+                    <label class="setting-label" for="aiPolyBudgetModeSelect">Polygon Budget Enforcement</label>
+                    <span class="ai-slider-value" id="aiPolyBudgetModeBadge">Balanced (+20% Guard)</span>
+                  </div>
+                  <select id="aiPolyBudgetModeSelect" class="ai-select tool-select">
+                    <option value="soft">Soft (Guidance Only)</option>
+                    <option value="balanced" selected>Balanced (+20% Guard — Recommended)</option>
+                    <option value="strict">Strict (+5% Guard &amp; Auto-Decimate)</option>
+                  </select>
+                  <div class="ai-slider-subtext" id="aiPolyBudgetModeHint">
+                    Caps runaway primitive tessellation and triggers an automatic AI optimization pass if the scene exceeds the budget by more than 20%.
                   </div>
                 </div>
 
@@ -2370,6 +2438,196 @@
         </div>
       </div>
 
+      <!-- Reusable PBR Material Editor Modal Dialog -->
+      <dialog id="pbrMaterialEditorModal" class="pbr-mat-modal-dialog" closedby="any" aria-labelledby="pbrMatModalTitle">
+        <div class="modal-header pbr-mat-modal-header">
+          <h3 id="pbrMatModalTitle">
+            <i class="app-icon" data-lucide="palette"></i>
+            <span id="pbrMatModalTitleText">Edit PBR Material</span>
+          </h3>
+          <button type="button" class="dialog-btn btn-close" id="btnClosePbrMatModal" title="Close" aria-label="Close">
+            <i class="app-icon" data-lucide="x"></i>
+          </button>
+        </div>
+
+        <div class="modal-body pbr-mat-modal-body">
+          <!-- Identity & Preset Row -->
+          <div class="pbr-mat-identity-card">
+            <div id="pbrMatPreviewSwatch" class="pbr-mat-preview-swatch"></div>
+            <div class="pbr-mat-identity-fields">
+              <div class="tool-row tool-row-between">
+                <label class="tool-label" for="pbrMatNameInput">Material Name</label>
+                <span id="pbrMatUsageBadge" class="gr-kpi-pill">Library Material</span>
+              </div>
+              <input type="text" id="pbrMatNameInput" class="tool-input" style="width: 100%;" placeholder="Material name" spellcheck="false" />
+            </div>
+          </div>
+
+          <div class="tool-control-group">
+            <label class="tool-label" for="pbrMatPresetSelect">Canonical PBR Surface Preset</label>
+            <div class="tool-row">
+              <select id="pbrMatPresetSelect" class="tool-select" style="flex: 1 1 0; min-width: 0;">
+                <option value="">Choose a PBR preset to apply...</option>
+              </select>
+              <button type="button" id="btnPbrMatApplyPreset" class="tool-btn tool-btn-secondary">
+                <i class="app-icon" data-lucide="check"></i><span>Apply</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Two-column Surface & Textures Grid -->
+          <div class="pbr-mat-grid">
+            <!-- Left Column: Core PBR Surface Properties -->
+            <div class="pbr-mat-section-card">
+              <div class="pbr-mat-section-title">PBR Surface</div>
+
+              <div class="tool-row tool-row-between">
+                <label class="parametric-control-label" for="pbrMatAlbedoInput">Albedo Color</label>
+                <div class="parametric-color-wrap">
+                  <span id="pbrMatAlbedoHex" class="parametric-value-readout">#ffffff</span>
+                  <input type="color" id="pbrMatAlbedoInput" class="parametric-color-input" value="#ffffff" />
+                </div>
+              </div>
+
+              <div class="parametric-control-item">
+                <div class="tool-row tool-row-between">
+                  <label class="parametric-control-label" for="pbrMatMetallicSlider">Metallic</label>
+                  <span id="pbrMatMetallicVal" class="parametric-value-readout">0.10</span>
+                </div>
+                <input type="range" id="pbrMatMetallicSlider" class="parametric-range-slider" min="0" max="1" step="0.01" value="0.1" />
+              </div>
+
+              <div class="parametric-control-item">
+                <div class="tool-row tool-row-between">
+                  <label class="parametric-control-label" for="pbrMatRoughnessSlider">Roughness</label>
+                  <span id="pbrMatRoughnessVal" class="parametric-value-readout">0.60</span>
+                </div>
+                <input type="range" id="pbrMatRoughnessSlider" class="parametric-range-slider" min="0" max="1" step="0.01" value="0.6" />
+              </div>
+
+              <div class="parametric-control-item">
+                <div class="tool-row tool-row-between">
+                  <label class="parametric-control-label" for="pbrMatAlphaSlider">Opacity (Alpha)</label>
+                  <span id="pbrMatAlphaVal" class="parametric-value-readout">1.00</span>
+                </div>
+                <input type="range" id="pbrMatAlphaSlider" class="parametric-range-slider" min="0" max="1" step="0.01" value="1" />
+              </div>
+
+              <div class="parametric-control-item">
+                <div class="tool-row tool-row-between">
+                  <label class="parametric-control-label" for="pbrMatClearcoatSlider">Clearcoat</label>
+                  <span id="pbrMatClearcoatVal" class="parametric-value-readout">0.00</span>
+                </div>
+                <input type="range" id="pbrMatClearcoatSlider" class="parametric-range-slider" min="0" max="1" step="0.01" value="0" />
+              </div>
+
+              <div class="parametric-control-item">
+                <div class="tool-row tool-row-between">
+                  <label class="parametric-control-label" for="pbrMatBumpSlider">Bump / Normal Strength</label>
+                  <span id="pbrMatBumpVal" class="parametric-value-readout">0.80</span>
+                </div>
+                <input type="range" id="pbrMatBumpSlider" class="parametric-range-slider" min="0" max="3" step="0.05" value="0.8" />
+              </div>
+
+              <div class="tool-row tool-row-between">
+                <label class="parametric-control-label" for="pbrMatEmissiveInput">Emissive Color</label>
+                <input type="color" id="pbrMatEmissiveInput" class="parametric-color-input" value="#000000" />
+              </div>
+
+              <div class="parametric-control-item">
+                <div class="tool-row tool-row-between">
+                  <label class="parametric-control-label" for="pbrMatEmissiveIntSlider">Emissive Intensity</label>
+                  <span id="pbrMatEmissiveIntVal" class="parametric-value-readout">1.00</span>
+                </div>
+                <input type="range" id="pbrMatEmissiveIntSlider" class="parametric-range-slider" min="0" max="5" step="0.05" value="1" />
+              </div>
+
+              <div class="tool-row" style="gap: 14px; margin-top: 2px;">
+                <label class="parametric-checkbox-row">
+                  <input type="checkbox" id="pbrMatTwoSidedCheck" />
+                  <span class="parametric-control-label">Two-Sided</span>
+                </label>
+                <label class="parametric-checkbox-row">
+                  <input type="checkbox" id="pbrMatWireframeCheck" />
+                  <span class="parametric-control-label">Wireframe</span>
+                </label>
+              </div>
+            </div>
+
+            <!-- Right Column: Procedural PBR Textures & Custom Image Maps -->
+            <div class="pbr-mat-section-card">
+              <div class="pbr-mat-section-title">Textures &amp; Procedural Maps</div>
+
+              <div id="pbrMatTextureSlotsSummary" class="pbr-mat-slots-row"></div>
+
+              <div class="tool-control-group">
+                <label class="tool-label" for="pbrMatPatternSelect">Procedural PBR Pattern</label>
+                <select id="pbrMatPatternSelect" class="tool-select" style="width: 100%;"></select>
+              </div>
+
+              <div class="pbr-mat-mini-grid">
+                <div class="tool-row tool-row-between">
+                  <label class="tool-sublabel" for="pbrMatProcPrimaryColor">Primary</label>
+                  <input type="color" id="pbrMatProcPrimaryColor" class="parametric-color-input" value="#7d828a" />
+                </div>
+                <div class="tool-row tool-row-between">
+                  <label class="tool-sublabel" for="pbrMatProcSecondaryColor">Secondary</label>
+                  <input type="color" id="pbrMatProcSecondaryColor" class="parametric-color-input" value="#484f58" />
+                </div>
+              </div>
+
+              <div class="pbr-mat-mini-grid">
+                <div class="tool-control-group">
+                  <label class="tool-sublabel" for="pbrMatUScaleInput">UV Tile U</label>
+                  <input type="number" id="pbrMatUScaleInput" class="tool-number" min="0.1" max="50" step="0.25" value="2" style="width: 100%;" />
+                </div>
+                <div class="tool-control-group">
+                  <label class="tool-sublabel" for="pbrMatVScaleInput">UV Tile V</label>
+                  <input type="number" id="pbrMatVScaleInput" class="tool-number" min="0.1" max="50" step="0.25" value="2" style="width: 100%;" />
+                </div>
+              </div>
+
+              <div class="tool-control-group">
+                <label class="tool-sublabel" for="pbrMatSeedInput">Pattern Seed</label>
+                <div class="tool-row">
+                  <input type="number" id="pbrMatSeedInput" class="tool-number" min="1" max="99999" step="1" value="42" style="flex: 1 1 0; min-width: 0;" />
+                  <button type="button" id="btnPbrMatRandomSeed" class="tool-action-btn" title="Randomize Seed &amp; Regenerate">
+                    <i class="app-icon" data-lucide="shuffle"></i>
+                  </button>
+                </div>
+              </div>
+
+              <button type="button" id="btnPbrMatGenerateMaps" class="tool-btn tool-btn-primary">
+                <i class="app-icon" data-lucide="sparkles"></i><span>Generate PBR Maps</span>
+              </button>
+
+              <div class="pbr-mat-upload-divider">Custom Image Maps</div>
+              <div class="tool-row">
+                <button type="button" id="btnPbrMatUploadAlbedo" class="tool-btn tool-btn-secondary tool-btn-sm tool-btn-flex">
+                  <i class="app-icon" data-lucide="upload"></i><span>Albedo Map</span>
+                </button>
+                <button type="button" id="btnPbrMatUploadBump" class="tool-btn tool-btn-secondary tool-btn-sm tool-btn-flex">
+                  <i class="app-icon" data-lucide="upload"></i><span>Normal Map</span>
+                </button>
+              </div>
+              <button type="button" id="btnPbrMatClearTextures" class="tool-btn tool-btn-secondary tool-btn-sm" style="width: 100%;">
+                <i class="app-icon" data-lucide="trash-2"></i><span>Clear Texture Maps</span>
+              </button>
+
+              <input type="file" id="pbrMatUploadAlbedoInput" accept="image/*" style="display: none;" />
+              <input type="file" id="pbrMatUploadBumpInput" accept="image/*" style="display: none;" />
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-footer pbr-mat-modal-footer">
+          <button type="button" class="tool-btn tool-btn-secondary" id="btnCancelPbrMatModal">Cancel</button>
+          <button type="button" class="tool-btn tool-btn-primary pbr-mat-done-btn" id="btnApplyPbrMatModal">
+            <i class="app-icon" data-lucide="check"></i><span>Done</span>
+          </button>
+        </div>
+      </dialog>
+
       <!-- Capture Screenshot Modal Dialog -->
       <dialog id="screenshotModal" class="screenshot-dialog" closedby="any" aria-labelledby="screenshotModalTitle">
         <div class="modal-header screenshot-modal-header">
@@ -2604,9 +2862,30 @@
       </div>
 
       <!-- Toast Notification -->
-      <div id="toast">
+      <div id="toast" role="status" aria-live="polite">
         <span id="toastIcon"><i class="app-icon" data-lucide="info"></i></span>
         <span id="toastText">Message</span>
+        <div id="toastActions" class="toast-actions" style="display: none">
+          <button
+            type="button"
+            id="btnToastCopy"
+            class="toast-action-btn"
+            title="Copy error message to clipboard"
+            aria-label="Copy error message to clipboard"
+          >
+            <i class="app-icon" data-lucide="copy"></i>
+            <span>Copy</span>
+          </button>
+          <button
+            type="button"
+            id="btnToastClose"
+            class="toast-action-btn toast-close-btn"
+            title="Dismiss notification"
+            aria-label="Dismiss notification"
+          >
+            <i class="app-icon" data-lucide="x"></i>
+          </button>
+        </div>
       </div>
     </div>
   </body>

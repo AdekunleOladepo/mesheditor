@@ -299,6 +299,11 @@ export class MeshEditorService {
     exportState: () => any;
     restoreState: (state: any) => Promise<void> | void;
   };
+  public parametricGeneratorStateProvider?: {
+    exportState: () => any;
+    restoreState: (state: any) => Promise<void> | void;
+    resetState?: () => void;
+  };
   public textureAtlasManager: TextureAtlasManager;
   public voxelPainter: VoxelPainterController;
   public pathExtrusion: PathExtrusionController;
@@ -11476,6 +11481,7 @@ export class MeshEditorService {
                 : undefined,
             heightmap: this.heightmapController?.exportState(),
             shaderStudio: this.shaderStudioStateProvider?.exportState(),
+            parametricGenerator: this.parametricGeneratorStateProvider?.exportState(),
           },
         };
 
@@ -12306,6 +12312,11 @@ export class MeshEditorService {
       void this.shaderStudioStateProvider.restoreState(tools.shaderStudio);
     }
 
+    // Restore AI Parametric Generator state (blueprint, live slider values & root TransformNode link)
+    if (tools.parametricGenerator && this.parametricGeneratorStateProvider) {
+      void this.parametricGeneratorStateProvider.restoreState(tools.parametricGenerator);
+    }
+
     this.events.onSceneModified?.();
   }
 
@@ -12572,6 +12583,7 @@ export class MeshEditorService {
     this.redoStack = [];
     this.savedUndoAction = null;
     this.setDocumentDirty(false);
+    this.parametricGeneratorStateProvider?.resetState?.();
 
     // Revoke any created blob URLs and clear memory caches
     for (const url of this.objectUrls) {
@@ -12694,6 +12706,7 @@ export class MeshEditorService {
       // Ignore
     }
     this.aiAgent?.clearChatHistory();
+    this.parametricGeneratorStateProvider?.resetState?.();
 
     // 7. Reset document identity, history state, and export parameters
     this.undoStack = [];

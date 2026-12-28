@@ -517,6 +517,10 @@ editor.<span class="code-fn">clearAIConfigOverrides</span>();</code></pre>
               </li>
               <li>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span><strong>Polygon Budget Enforcement:</strong> Configure <code>maxPolygons</code> (<code>500</code>&ndash;<code>1,000,000</code>) and <code>polygonBudgetMode</code> (<code>'soft'</code>, <code>'balanced'</code>, or <code>'strict'</code>) for budget-adaptive tessellation clamping, optimization guards, and automatic QEM decimation fallback.</span>
+              </li>
+              <li>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>
                 <span><strong>Unified Local AI &amp; MCP Bridge:</strong> Auto-starts in Desktop builds (<code>localhost:8787</code>) or via <code>npm run ai:bridge</code> for CLI logins &amp; MCP.</span>
               </li>
             </ul>
@@ -530,14 +534,16 @@ editor.<span class="code-fn">clearAIConfigOverrides</span>();</code></pre>
                 <span class="code-title">Programmatic AI &amp; Pipeline Config</span>
                 <span style="font-size: 11px; color: var(--accent-hover);">AIAgentEndpointConfig</span>
               </div>
-              <pre class="code-body"><code><span class="code-cm">// Switch provider &amp; default 3D pipeline via Web Component API</span>
+              <pre class="code-body"><code><span class="code-cm">// Switch provider, default 3D pipeline &amp; polygon budget policy via Web Component API</span>
 editor.service.aiAgent.<span class="code-fn">saveConfig</span>({
-  protocol: <span class="code-str">'anthropic'</span>, <span class="code-cm">// 'openai' | 'gemini' | 'ollama_native' | 'azure_openai'</span>
-  pipeline: <span class="code-str">'fast'</span>,      <span class="code-cm">// 'fast' | 'standard' | 'neural' | 'full'</span>
+  protocol: <span class="code-str">'anthropic'</span>,     <span class="code-cm">// 'openai' | 'gemini' | 'ollama_native' | 'azure_openai'</span>
+  pipeline: <span class="code-str">'fast'</span>,          <span class="code-cm">// 'fast' | 'standard' | 'neural' | 'full'</span>
   baseUrl: <span class="code-str">'https://api.anthropic.com/v1'</span>,
   apiKey: <span class="code-str">'sk-ant-...'</span>,
   model: <span class="code-str">'claude-sonnet-4-5'</span>,
-  promptCaching: <span class="code-kw">true</span>
+  promptCaching: <span class="code-kw">true</span>,
+  maxPolygons: <span class="code-num">50000</span>,        <span class="code-cm">// 500 .. 1,000,000 triangles</span>
+  polygonBudgetMode: <span class="code-str">'balanced'</span> <span class="code-cm">// 'soft' | 'balanced' | 'strict'</span>
 });</code></pre>
             </div>
           </section>
@@ -679,7 +685,7 @@ editor.service.aiAgent.<span class="code-fn">saveConfig</span>({
                 <tbody>
                   <tr>
                     <td><code>app</code> / <code>service</code></td>
-                    <td>Direct references to <code>MeshEditorApp</code> and <code>MeshEditorService</code>.</td>
+                    <td>Direct references to <code>MeshEditorApp</code> and <code>MeshEditorService</code> (including reusable dialogs such as <code>app.openMaterialEditorModal(materialOrRef?, options?)</code> for live PBR editing with procedural synthesis and safe Cancel rollback).</td>
                   </tr>
                   <tr>
                     <td><code>registerFileMenuItem(item)</code></td>
@@ -749,7 +755,12 @@ editor.service.aiAgent.<span class="code-fn">saveConfig</span>({
 │   ├── MeshEditorApp.ts             # UI coordinator: menus, window manager, outliner, layouts
 │   ├── AIAgentService.ts            # Multi-turn BYO-AI agent orchestrator &amp; SSE streaming
 │   ├── Neural3DGeneratorService.ts  # TRELLIS 2, Hunyuan3D, Hi3D multi-provider client
+│   ├── ai/                          # CircleToEditController, polygonBudgetPolicy, LLMProviderAdapter
+│   ├── parametric/                  # AI Parametric Generator (blueprints, starters, material helper, runner)
+│   ├── gameReadiness/               # GameReadinessAnalyzer, Auto-Fixer &amp; AI Visual Critique Reviewer
+│   ├── assetPack/                   # AI Asset Pack Style Bible planner &amp; parallel batch runner
 │   ├── materials/                   # AIMaterialAssistant (natural-language PBR creation, edits &amp; weathering)
+│   ├── services/                    # RecentFilesService, PBRMaterialEditorModalService, UI/Layout services
 │   ├── mesheditor.ejs               # Main HTML UI template (includes decentralized tool views)
 │   ├── mesheditor.css               # Unified dark theme &amp; responsive CSS
 │   ├── template.ts / styles.ts      # Auto-synced compiled template &amp; CSS for library bundles
@@ -758,13 +769,13 @@ editor.service.aiAgent.<span class="code-fn">saveConfig</span>({
 │   └── tools/
 │       ├── ToolInterface.ts         # Unified contract for Editor Tools &amp; AI Tools
 │       ├── AbstractTool.ts          # Base class for AI-callable / procedural tools
-│       ├── ToolRegistry.ts          # Runtime registry &amp; OpenAI schema generator (56 built-in tools)
+│       ├── ToolRegistry.ts          # Runtime registry &amp; OpenAI schema generator (59 built-in tools)
 │       ├── ToolExecutionContext.ts  # Scene &amp; helper context passed to tool.execute()
-│       ├── editor/                  # 25 self-contained Editor Tools (.ts + .ejs side-by-side)
+│       ├── editor/                  # 30 self-contained Editor Tools (.ts + .ejs side-by-side)
 │       │   ├── AbstractEditorTool.ts
 │       │   ├── index.ts             # createBuiltinEditorTools() registration list
 │       │   └── toolViews.ts         # Auto-compiled EJS views (via npm run sync:templates)
-│       └── builtin/                 # 56 AI-callable &amp; MCP-callable modeling tools
+│       └── builtin/                 # 59 AI-callable &amp; MCP-callable modeling &amp; audit tools
 ├── skills/                          # Domain-specific AI modeling skills (Markdown -&gt; builtInSkills.ts)
 ├── electron/                        # Electron main.js &amp; context-isolated preload.js
 ├── scripts/                         # local-ai-bridge.js, mesheditor-mcp-server.js, sync-* scripts
@@ -788,7 +799,7 @@ editor.service.aiAgent.<span class="code-fn">saveConfig</span>({
             <span class="section-tag">Fork Guide &bull; Editor Tools</span>
             <h2>Authoring a New Editor Tool</h2>
             <p>
-              Mesh Editor uses a <strong>Decentralized Modular Tool Architecture</strong> (25 built-in tools in <code>src/tools/editor/</code>). Every editor tool lives side-by-side as a TypeScript class extending <code>AbstractEditorTool</code> and a dedicated <code>.ejs</code> floating dialog template.
+              Mesh Editor uses a <strong>Decentralized Modular Tool Architecture</strong> (30 built-in tools in <code>src/tools/editor/</code>). Every editor tool lives side-by-side as a TypeScript class extending <code>AbstractEditorTool</code> and a dedicated <code>.ejs</code> floating dialog template.
             </p>
 
             <div class="doc-steps-grid">
@@ -1008,7 +1019,7 @@ npm run type-check &amp;&amp; npm test</code></pre>
             <span class="section-tag">Fork Guide &bull; AI &amp; MCP Pipeline</span>
             <h2>Authoring AI-Callable &amp; Procedural Tools</h2>
             <p>
-              Mesh Editor ships with <strong>56 built-in procedural &amp; AI-callable tools</strong> in <code>src/tools/builtin/</code>. Any tool you register in <code>createDefaultToolRegistry()</code> automatically becomes available to:
+              Mesh Editor ships with <strong>59 built-in procedural, audit &amp; AI-callable tools</strong> in <code>src/tools/builtin/</code> (including <code>modeler_game_readiness_audit</code> for deterministic preflight checks and targeted auto-fixes). Any tool you register in <code>createDefaultToolRegistry()</code> automatically becomes available to:
             </p>
             <ul>
               <li>The <strong>In-App AI Mesh Agent</strong> (via OpenAI-compatible Function Calling schemas from <code>ToolRegistry.getOpenAITools()</code>)</li>
@@ -1067,7 +1078,7 @@ npm run type-check &amp;&amp; npm test</code></pre>
 
             <h3 id="modeling-skills">Domain-Specific AI Modeling Skills</h3>
             <p>
-              AI modeling guidelines live as clean Markdown files in <code>skills/</code> (<code>procedural-modeler.md</code>, <code>figure-sculptor.md</code>, <code>mesh-updater.md</code>, <code>neural-3d-generator.md</code>, <code>voxel-painter.md</code>, <code>image-to-mesh.md</code>). After adding or editing any skill file, run:
+              AI modeling guidelines live as clean Markdown files in <code>skills/</code> (<code>script-first.md</code>, <code>procedural-modeler.md</code>, <code>figure-sculptor.md</code>, <code>mesh-updater.md</code>, <code>neural-3d-generator.md</code>, <code>voxel-painter.md</code>, <code>image-to-mesh.md</code>, <code>mini-cad.md</code>, <code>gaussian-splatting.md</code>). After adding or editing any skill file, run:
             </p>
             <div class="code-window doc-code-block">
               <div class="code-header">

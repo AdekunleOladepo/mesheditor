@@ -159,6 +159,20 @@ window.MESH_EDITOR_WORKFLOWS = [
     youtube: 'https://youtu.be/zrlTwk98pmY'
   },
   {
+    id: 'game-readiness-review',
+    category: 'Convert & Optimize',
+    title: 'Audit & Auto-Fix Assets for Game Engines (AI Game-Readiness)',
+    summary: 'Benchmark any 3D asset against engine budgets (Unity, Godot, WebGL, VR, UGC), apply 1-click Auto-Fixes, and run a 4-view + wireframe AI visual critique.',
+    steps: [
+      'Load or create your 3D model and open Tools → Generic → AI Game-Readiness Review',
+      'Select your target platform profile (Mobile/WebGL, Indie PC Unity/Godot, PC/Console Hero, VR/Quest, or UGC) to inspect your 0–100 score and preflight checks',
+      'Click Fix Safe Issues (or per-check Auto-Fix buttons) to ground pivots, auto-UV, weld/clean topology, decimate, batch same-material draw calls, and optimize textures to WebP',
+      'Optionally run AI Visual Review for a 4-angle + wireframe technical art critique with 1-click Fix with AI Agent buttons, then export as GLB'
+    ],
+    tools: ['AI Game-Readiness Review', 'AI Mesh Agent', 'File → Export'],
+    youtube: ''
+  },
+  {
     id: 'bake-normal-and-ao-maps',
     category: 'Convert & Optimize',
     title: 'Bake High-Poly Detail onto a Low-Poly Mesh',
@@ -508,6 +522,34 @@ window.MESH_EDITOR_WORKFLOWS = [
       'Re-Roll individual slots if needed (or refine in AI Mesh Agent) and export as a combined .glb pack or a .zip of individual origin-centered .glb files + manifest.json'
     ],
     tools: ['AI Asset Pack', 'AI Mesh Agent'],
+    youtube: ''
+  },
+  {
+    id: 'ai-parametric-generator',
+    category: 'AI & MCP Pipelines',
+    title: 'Generate Reusable Parametric Blueprints with Live Sliders',
+    summary: 'Turn one prompt or offline starter into a live-slider 3D generator, rebuild variations in real time with zero extra tokens, and stamp modular variants.',
+    steps: [
+      'Open Tools → Creation → AI Parametric Generator and load one of 4 offline starters (Watchtower, Sci-Fi Crate, Pine Tree, Sword) or describe your own procedural generator with optional reference images',
+      'Switch to the Live Sliders tab to adjust dimensions, counts, colors, toggles, seeds, and Material Library slots in real time with zero extra LLM calls',
+      'Click Stamp Variant to drop independent copies beside the live generator and tweak sliders again to build a modular game set',
+      'Click Bake Static when finished, edit the generator script directly, or export the reusable blueprint as .parametric.json'
+    ],
+    tools: ['AI Parametric Generator', 'Material'],
+    youtube: ''
+  },
+  {
+    id: 'circle-to-edit-ai',
+    category: 'AI & MCP Pipelines',
+    title: 'Annotate & Edit Specific 3D Areas with Circle-to-Edit',
+    summary: 'Draw circles, boxes, or arrows directly over the 3D viewport so the AI Mesh Agent receives raycasted mesh names, 3D coordinates, and surface normals.',
+    steps: [
+      'Load or build a 3D model, orbit the camera to the area you want to change, and open AI Mesh Agent',
+      'Click the Circle-to-Edit pencil icon and sketch circles, boxes, or pointer arrows over the target 3D surfaces',
+      'Type your edit instruction directly in the floating viewport HUD (e.g., "Make grip thicker and add rivets")',
+      'Click Send to AI (or Attach to review first) so the AI edits the exact marked 3D region with full Undo support'
+    ],
+    tools: ['AI Mesh Agent', 'Circle-to-Edit'],
     youtube: ''
   },
   {

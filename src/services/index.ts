@@ -19,3 +19,5 @@ export { InputAndFileService } from './InputAndFileService';
 export { ModelingPanelUIService } from './ModelingPanelUIService';
 export { MCPRelayService } from './MCPRelayService';
 export { RecentFilesService } from './RecentFilesService';
+export { PBRMaterialEditorModalService } from './PBRMaterialEditorModalService';
+export type { OpenPBRMaterialModalOptions } from './PBRMaterialEditorModalService';

@@ -799,6 +799,7 @@ export class ToolsMenuService {
         fromPointer: !fromKeyboard,
       });
       this.app.windowLayout?.stopCharacterAnimationPreviewIfSwitchingTo?.(null);
+      this.app.windowLayout?.closeCircleToEditIfSwitchingTo?.(null);
       await item.onClick();
     });
 
