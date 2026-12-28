@@ -253,6 +253,7 @@ export class MeshEditorApp {
   private isDisposed: boolean = false;
   private autoShowHelpOnFirstVisit: boolean = true;
   private globalListenerCleanups: Array<() => void> = [];
+  private scopedIdCache: Map<string, HTMLElement> | null = null;
   public lastEscapeClosedOverlayEvent: KeyboardEvent | null = null;
   public isTogglingToolFromMenu: boolean = false;
 
@@ -600,28 +601,70 @@ export class MeshEditorApp {
     });
   }
 
+  private findScopedElementById<T extends HTMLElement = HTMLElement>(id: string): T | null {
+    if (!this.rootContainer || !id) return null;
+
+    if (!this.scopedIdCache) {
+      this.scopedIdCache = new Map<string, HTMLElement>();
+      const elements = this.rootContainer.getElementsByTagName('*');
+      for (let i = 0; i < elements.length; i++) {
+        const el = elements[i];
+        const elId = el.id;
+        if (elId && !this.scopedIdCache.has(elId)) {
+          this.scopedIdCache.set(elId, el as HTMLElement);
+        }
+      }
+    }
+
+    const cached = this.scopedIdCache.get(id);
+    if (cached) {
+      if (cached.id === id && this.rootContainer.contains(cached)) {
+        return cached as T;
+      }
+      this.scopedIdCache.delete(id);
+    }
+
+    let found: T | null = null;
+    if (/^[A-Za-z_][A-Za-z0-9_-]*$/.test(id)) {
+      found = this.rootContainer.querySelector(`#${id}`) as T | null;
+    } else if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+      found = this.rootContainer.querySelector(`#${CSS.escape(id)}`) as T | null;
+    } else {
+      const elements = this.rootContainer.getElementsByTagName('*');
+      for (let i = 0; i < elements.length; i++) {
+        if (elements[i].id === id) {
+          found = elements[i] as T;
+          break;
+        }
+      }
+    }
+
+    if (found) {
+      this.scopedIdCache.set(id, found);
+    }
+    return found;
+  }
+
   public getElement<T extends HTMLElement = HTMLElement>(id: string): T | null {
+    if (!id) return null;
     if (this.rootContainer) {
       const rootNode = this.rootContainer.getRootNode?.();
       if (typeof document !== 'undefined' && rootNode === document) {
         const docEl = document.getElementById(id);
         if (!docEl) return null;
         if (this.rootContainer.contains(docEl)) return docEl as T;
-        const escapedId = id.replace(/["\\]/g, '\\$&');
-        const scoped = this.rootContainer.querySelector(`[id="${escapedId}"]`) as T | null;
+        const scoped = this.findScopedElementById<T>(id);
         return (scoped || docEl) as T;
       }
       if (rootNode && 'getElementById' in rootNode && typeof (rootNode as ShadowRoot).getElementById === 'function') {
         const shadowEl = (rootNode as ShadowRoot).getElementById(id);
         if (shadowEl) {
           if (this.rootContainer.contains(shadowEl)) return shadowEl as T;
-          const escapedId = id.replace(/["\\]/g, '\\$&');
-          const scoped = this.rootContainer.querySelector(`[id="${escapedId}"]`) as T | null;
+          const scoped = this.findScopedElementById<T>(id);
           if (scoped) return scoped;
         }
       } else {
-        const escapedId = id.replace(/["\\]/g, '\\$&');
-        const scoped = this.rootContainer.querySelector(`[id="${escapedId}"]`) as T | null;
+        const scoped = this.findScopedElementById<T>(id);
         if (scoped) return scoped;
       }
     }
@@ -713,6 +756,8 @@ export class MeshEditorApp {
       cleanup();
     }
     this.globalListenerCleanups = [];
+    this.scopedIdCache?.clear();
+    this.scopedIdCache = null;
     this.windowLayout.dispose();
     this.inspectorGui.dispose();
 
