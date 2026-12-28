@@ -447,7 +447,7 @@ async function listAgyModels() {
 }
 
 const BABYLON_CODE_PATTERN =
-  /\b(?:MeshBuilder\.|new\s+(?:BABYLON\.)?(?:PBRMaterial|StandardMaterial|Mesh)|registerMesh\s*\(|ExtrudePolygon|CreateRibbon|CSG2?\.FromMesh)\b/;
+  /\b(?:MeshBuilder\.|new\s+(?:BABYLON\.)?(?:PBRMaterial|StandardMaterial|Mesh)|registerMesh\s*\(|getMesh\s*\(|getBounds\s*\(|getPolyCount\s*\(|ExtrudePolygon|CreateRibbon|CSG2?\b|createPBRMaterial\s*\(|createPBRFromCanvas\s*\(|createFacadeMaterial\s*\(|createWaterMaterial\s*\(|generatePBRTexture\s*\(|paintVertexGradient\s*\(|paintVertexRegions\s*\(|autoUV\s*\(|applyWorldUV\s*\(|createSDFMesh\s*\(|createTube\s*\(|createLoft\s*\(|createBeveledBox\s*\(|bevelMesh\s*\(|extrudeShape2D\s*\(|createSweptProfile\s*\(|createLathe\s*\(|createWallWithOpenings\s*\(|createArch\s*\(|createColumn\s*\(|createStairs\s*\(|createRoof\s*\(|createMolding\s*\(|createTree\s*\(|createFoliageCluster\s*\(|createTerrainPatch\s*\(|createHeightmap\s*\(|createTextMesh\s*\(|placeDecal\s*\(|mirrorMesh\s*\(|mergeMeshes\s*\(|separateMesh\s*\(|getHumanoidLandmarks\s*\(|booleanOp\s*\(|rigMesh\s*\(|subdSmooth\s*\(|solidifyMesh\s*\(|facetExtrude\s*\(|facetInset\s*\(|facetArc\s*\(|facetCutThrough\s*\(|subdivideMesh\s*\(|deformMesh\s*\(|applyStandProud\s*\(|retopologizeMesh\s*\(|uvUnwrap\s*\(|bakeTextures\s*\(|placeRelative\s*\(|placeOnSurface\s*\(|placeOnTop\s*\(|groundMesh\s*\(|arrayAlongPath\s*\(|radialArray\s*\(|gridArray\s*\(|scatterOnMesh\s*\(|scene\.getMeshByName\s*\(|service\.importedMeshes\b)/;
 
 function createBabylonFallbackCall(code, description) {
   return [
@@ -478,8 +478,8 @@ function recoverBabylonScriptFromText(text) {
   const source = String(text || '');
   if (!source) return [];
 
-  // 1. Check fenced JS/TS/Babylon code blocks inside response text
-  const codeFenceRegex = /```(?:javascript|js|typescript|ts|babylon)\s*([\s\S]*?)```/gi;
+  // 1. Check fenced JS/TS/Babylon (or untagged) code blocks inside response text
+  const codeFenceRegex = /```(?:(?:javascript|js|jsx|mjs|cjs|typescript|ts|babylon)\s+|[ \t]*\r?\n)([\s\S]*?)```/gi;
   let match;
   while ((match = codeFenceRegex.exec(source)) !== null) {
     const code = match[1].trim();

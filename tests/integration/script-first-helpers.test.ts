@@ -1,3 +1,4 @@
+import { createRequire } from 'module';
 import {
   Color3,
   Mesh,
@@ -1343,5 +1344,247 @@ describe('Script-First Pipeline Helpers (Stage 1 & Stage 2)', () => {
     expect(parsed.result.armbandBakedPos).toEqual([0, 0, 0]);
     expect(parsed.result.armbandBakedScale).toEqual([1, 1, 1]);
     expect(parsed.result.shoulderPadLBakedPos).toEqual([0, 0, 0]);
+  });
+
+  it('reminds the model of active tools on consecutive prompts, executes fallback code blocks after read-only steps, and recovers German correction prompts', async () => {
+    service.aiAgent.saveConfig({
+      protocol: 'openai',
+      baseUrl: 'https://api.example.com/v1',
+      apiKey: 'test-key',
+      model: 'astra-6.3',
+      pipeline: 'fast',
+      maxIterations: 4,
+      visualCritique: false,
+      checkZFighting: false,
+    });
+
+    // 1. Initial turn: build house walls via modeler_execute_babylon_code (missing the roof)
+    let turn1Calls = 0;
+    service.aiAgent.customFetch = vi.fn().mockImplementation(async () => {
+      turn1Calls++;
+      if (turn1Calls === 1) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            choices: [
+              {
+                finish_reason: 'tool_calls',
+                message: {
+                  role: 'assistant',
+                  content: '',
+                  tool_calls: [
+                    {
+                      id: 'call_house_walls',
+                      type: 'function',
+                      function: {
+                        name: 'modeler_execute_babylon_code',
+                        arguments: JSON.stringify({
+                          description: 'Build house walls',
+                          code: `
+                            const wallMat = createPBRMaterial('Wall_Mat', { preset: 'natural_stone', color: '#d6cfc2' });
+                            const walls = createBeveledBox('House_Walls', { width: 3, height: 2.2, depth: 3, material: wallMat, position: [0, 1.1, 0] });
+                            groundMesh(walls, 0);
+                            return 'Built House_Walls';
+                          `,
+                        }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Built House_Walls.' } }],
+        }),
+      };
+    }) as any;
+
+    await service.aiAgent.runPrompt({ prompt: 'Build a small stone house' });
+    expect(service.importedMeshes.some((m) => m.name === 'House_Walls')).toBe(true);
+
+    // 2. Consecutive correction prompt: model inspects scene, then emits an untagged fenced script instead of calling execute_code
+    const followUpPayloads: any[] = [];
+    service.aiAgent.customFetch = vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      followUpPayloads.push(body);
+
+      if (followUpPayloads.length === 1) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            choices: [
+              {
+                finish_reason: 'tool_calls',
+                message: {
+                  role: 'assistant',
+                  content: '',
+                  tool_calls: [
+                    {
+                      id: 'call_inspect_house',
+                      type: 'function',
+                      function: { name: 'modeler_get_scene_info', arguments: '{}' },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        };
+      }
+
+      // Model forgets native tool call and outputs an untagged fenced Script-First code block in prose
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: {
+                role: 'assistant',
+                content:
+                  'Added the missing roof.\n\n```\nconst roofMat = createPBRMaterial("Roof_Mat", { preset: "clay", color: "#9e3b2e" });\nconst roof = await createRoof("House_Roof", { style: "gable", width: 3.4, depth: 3.4, height: 1.2, material: roofMat });\nplaceOnTop(roof, getMesh("House_Walls"), -0.02);\n```',
+              },
+            },
+          ],
+        }),
+      };
+    }) as any;
+
+    const correctionPrompt = 'Du hast das Dach vergessen, bitte ergänze es.';
+    const correctionRes = await service.aiAgent.runPrompt({ prompt: correctionPrompt });
+
+    // Verify system prompt, assistant history framing, and recency follow-up tool reminder
+    const firstFollowUpReq = followUpPayloads[0];
+    expect(firstFollowUpReq.messages[0].content).toContain('Consecutive / Follow-Up Turn Tool Mandate');
+    const prevAssistant = firstFollowUpReq.messages.find(
+      (m: any) => m.role === 'assistant' && typeof m.content === 'string' && m.content.includes('[Previous Script-First Code')
+    );
+    expect(prevAssistant).toBeTruthy();
+    expect(prevAssistant.content).toContain('executed via `modeler_execute_babylon_code` tool call');
+
+    const outgoingUserMsg = firstFollowUpReq.messages[firstFollowUpReq.messages.length - 1];
+    expect(outgoingUserMsg.role).toBe('user');
+    expect(outgoingUserMsg.content).toContain(correctionPrompt);
+    expect(outgoingUserMsg.content).toContain('[FOLLOW-UP TOOL REMINDER]');
+    expect(outgoingUserMsg.content).toContain('`modeler_execute_babylon_code`');
+
+    // Stored chatHistory must keep the clean user prompt without the internal reminder
+    const storedCorrectionUserMsg = service.aiAgent.chatHistory.find(
+      (m) => m.role === 'user' && m.content.includes('Dach vergessen')
+    );
+    expect(storedCorrectionUserMsg?.content).toBe(correctionPrompt);
+
+    // Untagged code block after read-only get_scene_info was automatically executed & stripped from chat text
+    expect(correctionRes.toolSteps?.some((s) => s.toolName === 'modeler_execute_babylon_code' && !s.isError)).toBe(true);
+    expect(service.importedMeshes.some((m) => m.name === 'House_Roof')).toBe(true);
+    expect(correctionRes.content).toBe('Added the missing roof.');
+
+    // 3. Consecutive German correction phrased as a question where model outputs non-executable pseudo-code -> auto-nudges
+    const nudgePayloads: any[] = [];
+    service.aiAgent.customFetch = vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      nudgePayloads.push(body);
+
+      if (nudgePayloads.length === 1) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            choices: [
+              {
+                finish_reason: 'stop',
+                message: {
+                  role: 'assistant',
+                  content: 'Hier ist der aktualisierte Code für den Schornstein:\n```js\n// chimney goes on roof\nconst chimneyHeight = 0.8;\n```',
+                },
+              },
+            ],
+          }),
+        };
+      }
+
+      if (nudgePayloads.length === 2) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            choices: [
+              {
+                finish_reason: 'tool_calls',
+                message: {
+                  role: 'assistant',
+                  content: '',
+                  tool_calls: [
+                    {
+                      id: 'call_chimney',
+                      type: 'function',
+                      function: {
+                        name: 'modeler_execute_babylon_code',
+                        arguments: JSON.stringify({
+                          description: 'Add chimney',
+                          code: `const ch = createBeveledBox('House_Chimney', { width: 0.4, height: 0.9, depth: 0.4, position: [0.8, 3.0, 0] }); return 'Added chimney';`,
+                        }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        };
+      }
+
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Added House_Chimney.' } }],
+        }),
+      };
+    }) as any;
+
+    const chimneyRes = await service.aiAgent.runPrompt({ prompt: 'Hast du den Schornstein vergessen?' });
+    expect(nudgePayloads.length).toBe(3);
+    expect(nudgePayloads[0].messages[nudgePayloads[0].messages.length - 1].content).toContain('[FOLLOW-UP TOOL REMINDER]');
+    expect(nudgePayloads[1].messages[nudgePayloads[1].messages.length - 1].content).toContain('ACTION REQUIRED');
+    expect(nudgePayloads[1].messages[nudgePayloads[1].messages.length - 1].content).toContain('`modeler_execute_babylon_code`');
+    expect(chimneyRes.toolSteps?.some((s) => s.toolName === 'modeler_execute_babylon_code' && !s.isError)).toBe(true);
+    expect(service.importedMeshes.some((m) => m.name === 'House_Chimney')).toBe(true);
+
+    // 4. Pure informational follow-up question must NOT attach the mutation tool reminder
+    const infoPayloads: any[] = [];
+    service.aiAgent.customFetch = vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
+      infoPayloads.push(JSON.parse(String(init.body)));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'There are 3 meshes.' } }],
+        }),
+      };
+    }) as any;
+
+    await service.aiAgent.runPrompt({ prompt: 'How many meshes are in the scene?' });
+    expect(infoPayloads.length).toBe(1);
+    expect(infoPayloads[0].messages[infoPayloads[0].messages.length - 1].content).toBe('How many meshes are in the scene?');
+
+    // 5. Local AI Bridge recovers Script-First helpers from both tagged and untagged code fences
+    const require = createRequire(import.meta.url);
+    const bridge = require('../../scripts/local-ai-bridge.js');
+    const bridgeRecovered = bridge.parseStructuredAgentResponse(
+      'Here is the fix:\n```\nconst mat = createPBRMaterial("FixMat", { color: "#cc4433" });\nconst b = createBeveledBox("Bridge_Fix", { width: 1, height: 1, depth: 1, material: mat });\n```'
+    );
+    expect(bridgeRecovered.toolCalls).toHaveLength(1);
+    expect(bridgeRecovered.toolCalls[0].name).toBe('modeler_execute_babylon_code');
+    expect(bridgeRecovered.toolCalls[0].arguments.code).toContain('createBeveledBox("Bridge_Fix"');
   });
 });

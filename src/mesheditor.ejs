@@ -43,17 +43,50 @@
               <span class="btn-label">New Scene</span>
             </button>
             <div class="dropdown-divider"></div>
-            <button class="dropdown-item" id="btnOpenModel" title="Open 3D Model or scene from disk, replacing the current scene (.glb, .gltf, .obj, .stl, .dae, .babylon)">
+            <button
+              class="dropdown-item"
+              id="btnOpenModel"
+              title="Open 3D Model or scene from disk, replacing the current scene (.glb, .gltf, .obj, .stl, .dae, .babylon) (Cmd+O / Ctrl+O)"
+            >
               <span class="btn-icon"><i class="app-icon" data-lucide="folder-open"></i></span>
               <span class="btn-label">Open...</span>
+              <span class="shortcut-tag">⌘O</span>
             </button>
+            <div class="file-submenu-container" id="fileOpenRecentContainer">
+              <button
+                type="button"
+                class="dropdown-item dropdown-submenu-trigger"
+                id="btnOpenRecentMenu"
+                aria-haspopup="menu"
+                aria-expanded="false"
+                data-submenu-id="menuFileRecent"
+                title="Open a recently used 3D model or scene"
+              >
+                <span class="btn-icon"><i class="app-icon" data-lucide="history"></i></span>
+                <span class="btn-label">Open Recent</span>
+                <span class="submenu-arrow" aria-hidden="true"><i class="app-icon" data-lucide="chevron-right"></i></span>
+              </button>
+              <div
+                class="dropdown-menu dropdown-submenu-menu file-recent-submenu"
+                id="menuFileRecent"
+                popover="auto"
+                role="presentation"
+              >
+                <div class="dropdown-menu-list" id="menuFileRecentList" focusgroup="menu nomemory" aria-labelledby="btnOpenRecentMenu">
+                  <button type="button" class="dropdown-item recent-file-empty" disabled aria-disabled="true">
+                    <span class="btn-label">No recent files</span>
+                  </button>
+                </div>
+              </div>
+            </div>
             <button
               class="dropdown-item"
               id="btnImportModel"
-              title="Import / Append 3D Model from disk into current scene (.glb, .gltf, .obj, .stl, .dae)"
+              title="Import / Append 3D Model from disk into current scene (.glb, .gltf, .obj, .stl, .dae) (Cmd+I / Ctrl+I)"
             >
               <span class="btn-icon"><i class="app-icon" data-lucide="folder-input"></i></span>
               <span class="btn-label">Import...</span>
+              <span class="shortcut-tag">⌘I</span>
             </button>
             <button
               class="dropdown-item"
@@ -64,9 +97,10 @@
               <span class="btn-label">Save Scene</span>
               <span class="shortcut-tag">⌘S</span>
             </button>
-            <button class="dropdown-item" id="btnExportMenu" title="Export 3D Model">
+            <button class="dropdown-item" id="btnExportMenu" title="Export 3D Model (Cmd+E / Ctrl+E)">
               <span class="btn-icon"><i class="app-icon" data-lucide="download"></i></span>
               <span class="btn-label">Export...</span>
+              <span class="shortcut-tag">⌘E</span>
             </button>
             <div class="dropdown-divider" id="menuFilePluginsDivider" style="display: none"></div>
             <div id="menuFilePlugins"></div>

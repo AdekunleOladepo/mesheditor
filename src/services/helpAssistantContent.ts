@@ -1443,6 +1443,18 @@ export const HELP_ASSISTANT_TOPICS: HelpTopicDefinition[] = [
               <td>Duplicate selected mesh(es)</td>
             </tr>
             <tr>
+              <td><span class="shortcut-tag">Cmd+O / Ctrl+O</span></td>
+              <td>Open 3D model or scene file (replaces current scene)</td>
+            </tr>
+            <tr>
+              <td><span class="shortcut-tag">Cmd+I / Ctrl+I</span></td>
+              <td>Import / append 3D model into current scene</td>
+            </tr>
+            <tr>
+              <td><span class="shortcut-tag">Cmd+S / Ctrl+S</span></td>
+              <td>Save full scene and editor state (<code>.babylon</code>)</td>
+            </tr>
+            <tr>
               <td><span class="shortcut-tag">Cmd+E / Ctrl+E</span></td>
               <td>Open Export 3D Model dialog</td>
             </tr>

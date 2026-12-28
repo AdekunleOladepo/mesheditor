@@ -4564,8 +4564,69 @@ body.layout-dock #dialog-outliner .dialog-body,
 #menuFilePlugins,
 #menuActionsPlugins,
 #menuToolsPlugins,
-#menuViewPlugins {
+#menuViewPlugins,
+.file-submenu-container {
   display: contents;
+}
+
+.file-recent-submenu {
+  min-width: 240px;
+  max-width: 340px;
+}
+
+.file-recent-submenu .recent-file-item {
+  height: auto;
+  min-height: 28px;
+  padding: 5px 8px;
+  align-items: center;
+}
+
+.file-recent-submenu .recent-file-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 1px;
+}
+
+.file-recent-submenu .recent-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.file-recent-submenu .recent-file-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--text-secondary);
+  opacity: 0.8;
+  line-height: 1.2;
+}
+
+.file-recent-submenu .recent-file-empty {
+  color: var(--text-secondary);
+  opacity: 0.7;
+  cursor: default;
+  font-style: italic;
+}
+
+.file-recent-submenu .recent-file-empty:hover {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+hr.dropdown-divider {
+  border: 0;
+  width: 100%;
+  height: 1px;
+  background: var(--border-color);
+  margin: 4px 0;
 }
 
 @keyframes dropdownFadeIn {

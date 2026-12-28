@@ -111,8 +111,6 @@ export class SpawnBaseMeshTool extends AbstractTool {
         break;
     }
 
-    context.service.selectMesh(mesh);
-
     return JSON.stringify({
       status: 'ok',
       meshName: mesh.name,

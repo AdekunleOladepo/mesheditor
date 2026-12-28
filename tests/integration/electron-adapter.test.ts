@@ -176,5 +176,62 @@ describe('ElectronPlatformAdapter Integration Tests', () => {
     expect(mockBridge.setRepresentedFilename).toHaveBeenCalledWith('/Saved/scene.glb');
     expect(mockBridge.setDocumentEdited).toHaveBeenCalledWith(false);
   });
+
+  it('passes dialog kind (model vs texture) and supports Electron recent files lifecycle', async () => {
+    let recentListener: ((entries: Array<{ path: string; name: string; timestamp: number }>) => void) | undefined;
+    mockBridge.openFilesDialog = vi.fn().mockResolvedValue(null);
+    mockBridge.getRecentFiles = vi.fn().mockResolvedValue([
+      { path: '/Projects/Models/hero.babylon', name: 'hero.babylon', timestamp: 1700000000000 },
+    ]);
+    mockBridge.openRecentFile = vi.fn().mockResolvedValue({
+      ok: true,
+      payloads: [
+        {
+          name: 'hero.babylon',
+          path: '/Projects/Models/hero.babylon',
+          data: new Uint8Array([123, 125]),
+          mimeType: 'application/json',
+        },
+      ],
+    });
+    mockBridge.clearRecentFiles = vi.fn().mockResolvedValue({ ok: true });
+    mockBridge.onRecentFilesChanged = vi.fn((cb) => {
+      recentListener = cb;
+      return () => {};
+    });
+
+    const adapter = new ElectronPlatformAdapter(mockBridge);
+    adapter.initialize(mockApp as MeshEditorApp);
+
+    await adapter.openModelDialog(mockApp as MeshEditorApp);
+    expect(mockBridge.openFilesDialog).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'model' })
+    );
+
+    await adapter.openTextureDialog(mockApp as MeshEditorApp);
+    expect(mockBridge.openFilesDialog).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'texture' })
+    );
+
+    const recent = await adapter.getRecentFiles();
+    expect(recent).toHaveLength(1);
+    expect(recent[0].path).toBe('/Projects/Models/hero.babylon');
+
+    const opened = await adapter.openRecentFile(recent[0], mockApp as MeshEditorApp);
+    expect(opened).toBe(true);
+    expect(mockBridge.openRecentFile).toHaveBeenCalledWith('/Projects/Models/hero.babylon');
+    expect(mockBridge.setRepresentedFilename).toHaveBeenCalledWith('/Projects/Models/hero.babylon');
+    expect(mockApp.service!.loadFiles).toHaveBeenCalled();
+
+    const updates: any[] = [];
+    const unsub = adapter.onRecentFilesChanged((entries) => updates.push(entries));
+    recentListener?.([{ path: '/Projects/ship.glb', name: 'ship.glb', timestamp: 1700000001000 }]);
+    expect(updates).toHaveLength(1);
+    expect(updates[0][0].name).toBe('ship.glb');
+    unsub();
+
+    await adapter.clearRecentFiles();
+    expect(mockBridge.clearRecentFiles).toHaveBeenCalled();
+  });
 });
 

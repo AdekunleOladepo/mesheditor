@@ -1,6 +1,6 @@
 import type { MeshEditorApp } from '../MeshEditorApp';
 import type { ExportOptions } from '../types';
-import { ElectronBridgeAPI, MeshEditorPlatformAdapter, NativeFilePayload } from './PlatformAdapter';
+import { ElectronBridgeAPI, MeshEditorPlatformAdapter, NativeFilePayload, RecentFileEntry } from './PlatformAdapter';
 
 /**
  * Desktop Platform Adapter for Electron (macOS, Windows, Linux).
@@ -203,8 +203,29 @@ export class ElectronPlatformAdapter implements MeshEditorPlatformAdapter {
     if (!this.bridge) return false;
     const payloads = await this.bridge.openFilesDialog({
       title: 'Open 3D Model',
+      kind: 'model',
       multiSelections: true,
-      extensions: ['glb', 'gltf', 'obj', 'stl', 'ply', 'dae', 'babylon', 'bin', 'png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'tga'],
+      extensions: [
+        'glb',
+        'gltf',
+        'obj',
+        'stl',
+        'ply',
+        'fbx',
+        'dae',
+        'babylon',
+        'splat',
+        'spz',
+        'sog',
+        'bin',
+        'png',
+        'jpg',
+        'jpeg',
+        'webp',
+        'bmp',
+        'gif',
+        'tga',
+      ],
     });
     if (!payloads) return true; // User cancelled native dialog
     if (payloads.length > 0) {
@@ -223,8 +244,29 @@ export class ElectronPlatformAdapter implements MeshEditorPlatformAdapter {
     if (!this.bridge) return false;
     const payloads = await this.bridge.openFilesDialog({
       title: 'Import 3D Model into Scene',
+      kind: 'model',
       multiSelections: true,
-      extensions: ['glb', 'gltf', 'obj', 'stl', 'ply', 'dae', 'babylon', 'bin', 'png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'tga'],
+      extensions: [
+        'glb',
+        'gltf',
+        'obj',
+        'stl',
+        'ply',
+        'fbx',
+        'dae',
+        'babylon',
+        'splat',
+        'spz',
+        'sog',
+        'bin',
+        'png',
+        'jpg',
+        'jpeg',
+        'webp',
+        'bmp',
+        'gif',
+        'tga',
+      ],
     });
     if (!payloads) return true;
     if (payloads.length > 0) {
@@ -238,6 +280,7 @@ export class ElectronPlatformAdapter implements MeshEditorPlatformAdapter {
     if (!this.bridge) return false;
     const payloads = await this.bridge.openFilesDialog({
       title: 'Select Texture Image',
+      kind: 'texture',
       multiSelections: false,
       extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'],
     });
@@ -253,6 +296,7 @@ export class ElectronPlatformAdapter implements MeshEditorPlatformAdapter {
     if (!this.bridge) return false;
     const payloads = await this.bridge.openFilesDialog({
       title: 'Select Bump / Normal Map Image',
+      kind: 'texture',
       multiSelections: false,
       extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'dds'],
     });
@@ -263,6 +307,54 @@ export class ElectronPlatformAdapter implements MeshEditorPlatformAdapter {
       (app as any).updateMaterialGUI?.();
     }
     return true;
+  }
+
+  public async getRecentFiles(): Promise<RecentFileEntry[]> {
+    if (!this.bridge?.getRecentFiles) return [];
+    const list = await this.bridge.getRecentFiles();
+    return (list || []).map((item) => ({
+      id: item.path,
+      name: item.name,
+      path: item.path,
+      timestamp: item.timestamp,
+    }));
+  }
+
+  public async openRecentFile(entry: RecentFileEntry, app: MeshEditorApp): Promise<boolean> {
+    if (!this.bridge?.openRecentFile || !entry.path) return false;
+    const res = await this.bridge.openRecentFile(entry.path);
+    if (!res?.ok || !res.payloads || res.payloads.length === 0) {
+      app.showToast(`Recent file not found: ${entry.name}`, 'warning');
+      return true;
+    }
+    if (res.payloads[0]?.path) {
+      this.currentFilePath = res.payloads[0].path;
+      this.bridge.setRepresentedFilename?.(res.payloads[0].path);
+      this.bridge.setDocumentEdited?.(false);
+    }
+    const files = this.payloadsToFiles(res.payloads);
+    await app.service.loadFiles(files);
+    return true;
+  }
+
+  public async clearRecentFiles(): Promise<void> {
+    await this.bridge?.clearRecentFiles?.();
+  }
+
+  public onRecentFilesChanged(callback: (entries: RecentFileEntry[]) => void): () => void {
+    if (!this.bridge?.onRecentFilesChanged) {
+      return () => {};
+    }
+    return this.bridge.onRecentFilesChanged((list) => {
+      callback(
+        (list || []).map((item) => ({
+          id: item.path,
+          name: item.name,
+          path: item.path,
+          timestamp: item.timestamp,
+        }))
+      );
+    });
   }
 
   public async saveExportedModel(

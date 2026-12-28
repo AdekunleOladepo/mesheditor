@@ -9,6 +9,7 @@ app.commandLine.appendSwitch('enable-zero-copy');
 
 const openWindows = new Set();
 const pendingInitialFiles = [];
+const MAX_RECENT_FILES = 12;
 
 const MIME_MAP = {
   '.glb': 'model/gltf-binary',
@@ -16,8 +17,12 @@ const MIME_MAP = {
   '.obj': 'text/plain',
   '.stl': 'application/sla',
   '.ply': 'application/octet-stream',
+  '.fbx': 'application/octet-stream',
   '.dae': 'model/vnd.collada+xml',
   '.babylon': 'application/json',
+  '.splat': 'application/octet-stream',
+  '.spz': 'application/octet-stream',
+  '.sog': 'application/octet-stream',
   '.bin': 'application/octet-stream',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -30,7 +35,210 @@ const MIME_MAP = {
   '.ktx2': 'image/ktx2',
 };
 
-const MODEL_EXTENSIONS = new Set(['.glb', '.gltf', '.obj', '.stl', '.ply', '.dae', '.babylon']);
+const MODEL_EXTENSIONS = new Set([
+  '.glb',
+  '.gltf',
+  '.obj',
+  '.stl',
+  '.ply',
+  '.fbx',
+  '.dae',
+  '.babylon',
+  '.splat',
+  '.spz',
+  '.sog',
+]);
+
+let editorPrefsCache = null;
+
+function getPrefsFilePath() {
+  return path.join(app.getPath('userData'), 'mesheditor-prefs.json');
+}
+
+function loadEditorPrefs() {
+  if (editorPrefsCache) return editorPrefsCache;
+  const defaults = {
+    lastDirectory: '',
+    lastTextureDirectory: '',
+    recentFiles: [],
+  };
+  try {
+    const filePath = getPrefsFilePath();
+    if (fs.existsSync(filePath)) {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      if (parsed && typeof parsed === 'object') {
+        editorPrefsCache = {
+          lastDirectory: typeof parsed.lastDirectory === 'string' ? parsed.lastDirectory : '',
+          lastTextureDirectory: typeof parsed.lastTextureDirectory === 'string' ? parsed.lastTextureDirectory : '',
+          recentFiles: Array.isArray(parsed.recentFiles)
+            ? parsed.recentFiles
+                .filter((item) => item && typeof item.path === 'string' && item.path.trim().length > 0)
+                .slice(0, MAX_RECENT_FILES)
+                .map((item) => ({
+                  path: path.resolve(item.path),
+                  name: typeof item.name === 'string' && item.name ? item.name : path.basename(item.path),
+                  timestamp: typeof item.timestamp === 'number' ? item.timestamp : Date.now(),
+                }))
+            : [],
+        };
+        return editorPrefsCache;
+      }
+    }
+  } catch (err) {
+    console.warn('[Electron] Could not read editor preferences:', err?.message || err);
+  }
+  editorPrefsCache = defaults;
+  return editorPrefsCache;
+}
+
+function saveEditorPrefs() {
+  if (!editorPrefsCache) return;
+  try {
+    const filePath = getPrefsFilePath();
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, JSON.stringify(editorPrefsCache, null, 2), 'utf8');
+  } catch (err) {
+    console.warn('[Electron] Could not persist editor preferences:', err?.message || err);
+  }
+}
+
+function getExistingDirectory(dirPath) {
+  if (!dirPath || typeof dirPath !== 'string') return undefined;
+  try {
+    if (fs.existsSync(dirPath) && fs.statSync(dirPath).isDirectory()) {
+      return dirPath;
+    }
+  } catch {
+    // Ignore inaccessible paths
+  }
+  return undefined;
+}
+
+function getDefaultDirectory(kind = 'model') {
+  const prefs = loadEditorPrefs();
+  if (kind === 'texture') {
+    return getExistingDirectory(prefs.lastTextureDirectory) || getExistingDirectory(prefs.lastDirectory);
+  }
+  return getExistingDirectory(prefs.lastDirectory);
+}
+
+function rememberDirectoryForFile(filePath, kind = 'model') {
+  if (!filePath || typeof filePath !== 'string') return;
+  try {
+    const dir = path.dirname(path.resolve(filePath));
+    if (!dir) return;
+    const prefs = loadEditorPrefs();
+    if (kind === 'texture') {
+      prefs.lastTextureDirectory = dir;
+    } else {
+      prefs.lastDirectory = dir;
+    }
+    saveEditorPrefs();
+  } catch {
+    // Ignore invalid paths
+  }
+}
+
+function normalizeComparePath(filePath) {
+  const resolved = path.resolve(filePath);
+  return process.platform === 'win32' || process.platform === 'darwin' ? resolved.toLowerCase() : resolved;
+}
+
+function broadcastRecentFiles(list) {
+  for (const win of openWindows) {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('recent:updated', list);
+    }
+  }
+}
+
+function getRecentFiles() {
+  const prefs = loadEditorPrefs();
+  const existing = [];
+  let changed = false;
+  for (const item of prefs.recentFiles) {
+    try {
+      if (item.path && fs.existsSync(item.path) && fs.statSync(item.path).isFile()) {
+        existing.push(item);
+      } else {
+        changed = true;
+      }
+    } catch {
+      changed = true;
+    }
+  }
+  if (changed) {
+    prefs.recentFiles = existing;
+    saveEditorPrefs();
+  }
+  return existing;
+}
+
+function addRecentFile(filePath) {
+  if (!filePath || typeof filePath !== 'string') return;
+  const ext = path.extname(filePath).toLowerCase();
+  if (!MODEL_EXTENSIONS.has(ext)) return;
+
+  const normalized = path.resolve(filePath);
+  const compareKey = normalizeComparePath(normalized);
+  const prefs = loadEditorPrefs();
+  const next = [
+    {
+      path: normalized,
+      name: path.basename(normalized),
+      timestamp: Date.now(),
+    },
+    ...prefs.recentFiles.filter((item) => normalizeComparePath(item.path) !== compareKey),
+  ].slice(0, MAX_RECENT_FILES);
+
+  prefs.recentFiles = next;
+  saveEditorPrefs();
+
+  if (typeof app.addRecentDocument === 'function' && (process.platform === 'darwin' || process.platform === 'win32')) {
+    try {
+      app.addRecentDocument(normalized);
+    } catch {
+      // Ignore OS recent document errors
+    }
+  }
+
+  if (app.isReady()) {
+    createApplicationMenu();
+  }
+  broadcastRecentFiles(next);
+}
+
+function removeRecentFile(filePath) {
+  if (!filePath) return;
+  const compareKey = normalizeComparePath(filePath);
+  const prefs = loadEditorPrefs();
+  const next = prefs.recentFiles.filter((item) => normalizeComparePath(item.path) !== compareKey);
+  if (next.length !== prefs.recentFiles.length) {
+    prefs.recentFiles = next;
+    saveEditorPrefs();
+    if (app.isReady()) {
+      createApplicationMenu();
+    }
+    broadcastRecentFiles(next);
+  }
+}
+
+function clearRecentFiles() {
+  const prefs = loadEditorPrefs();
+  prefs.recentFiles = [];
+  saveEditorPrefs();
+  if (typeof app.clearRecentDocuments === 'function') {
+    try {
+      app.clearRecentDocuments();
+    } catch {
+      // Ignore
+    }
+  }
+  if (app.isReady()) {
+    createApplicationMenu();
+  }
+  broadcastRecentFiles([]);
+}
 
 function getMimeType(filePath) {
   const ext = path.extname(filePath).toLowerCase();
@@ -137,8 +345,11 @@ function dispatchFilesToWindow(win, filePaths) {
   if (payloads.length > 0) {
     win.webContents.send('file:open-from-os', payloads);
     win._hasLoadedDocument = true;
-    if (process.platform === 'darwin' && payloads[0]?.path) {
-      app.addRecentDocument(payloads[0].path);
+    const primaryPayload =
+      payloads.find((p) => p.path && MODEL_EXTENSIONS.has(path.extname(p.path).toLowerCase())) || payloads[0];
+    if (primaryPayload?.path) {
+      rememberDirectoryForFile(primaryPayload.path, 'model');
+      addRecentFile(primaryPayload.path);
     }
   }
 }
@@ -197,17 +408,36 @@ async function handleMenuOpen() {
   if (targetWin && !targetWin.isDestroyed()) {
     targetWin.webContents.send('menu:command', 'file:open');
   } else {
+    const defaultPath = getDefaultDirectory('model');
     const result = await dialog.showOpenDialog(null, {
       title: 'Open 3D Model',
+      ...(defaultPath ? { defaultPath } : {}),
       properties: ['openFile', 'multiSelections'],
       filters: [
-        { name: '3D Models & Assets', extensions: ['glb', 'gltf', 'obj', 'stl', 'ply', 'dae', 'babylon'] },
+        {
+          name: '3D Models & Assets',
+          extensions: ['glb', 'gltf', 'obj', 'stl', 'ply', 'fbx', 'dae', 'babylon', 'splat', 'spz', 'sog'],
+        },
         { name: 'All Files', extensions: ['*'] },
       ],
     });
     if (!result.canceled && result.filePaths && result.filePaths.length > 0) {
+      rememberDirectoryForFile(result.filePaths[0], 'model');
       createWindow(result.filePaths);
     }
+  }
+}
+
+function handleMenuOpenRecent(filePath) {
+  if (!filePath || !fs.existsSync(filePath)) {
+    removeRecentFile(filePath);
+    return;
+  }
+  const targetWin = BrowserWindow.getFocusedWindow() || (openWindows.size > 0 ? Array.from(openWindows)[0] : null);
+  if (targetWin && !targetWin.isDestroyed()) {
+    dispatchFilesToWindow(targetWin, [filePath]);
+  } else {
+    createWindow([filePath]);
   }
 }
 
@@ -260,28 +490,42 @@ function createApplicationMenu() {
         },
         {
           label: 'Import 3D Model...',
-          accelerator: 'CmdOrCtrl+Shift+O',
+          accelerator: 'CmdOrCtrl+I',
           click: () => sendMenuCommand('file:import'),
         },
-        ...(isMac
-          ? [
+        {
+          label: 'Open Recent',
+          submenu: (() => {
+            const recent = getRecentFiles();
+            const items =
+              recent.length > 0
+                ? recent.map((entry) => ({
+                    label: entry.name,
+                    sublabel: path.dirname(entry.path),
+                    click: () => handleMenuOpenRecent(entry.path),
+                  }))
+                : [{ label: 'No Recent Files', enabled: false }];
+            return [
+              ...items,
+              { type: 'separator' },
               {
-                label: 'Open Recent',
-                role: 'recentdocuments',
-                submenu: [
-                  {
-                    label: 'Clear Recent',
-                    role: 'clearrecentdocuments',
-                  },
-                ],
+                label: 'Clear Recent',
+                enabled: recent.length > 0,
+                click: () => clearRecentFiles(),
               },
-            ]
-          : []),
+            ];
+          })(),
+        },
         { type: 'separator' },
         {
           label: 'Save / Export Model...',
           accelerator: 'CmdOrCtrl+S',
           click: () => sendMenuCommand('file:save'),
+        },
+        {
+          label: 'Export 3D Model...',
+          accelerator: 'CmdOrCtrl+E',
+          click: () => sendMenuCommand('file:export'),
         },
         { type: 'separator' },
         ...(isMac
@@ -507,13 +751,19 @@ ipcMain.handle('dialog:openFiles', async (event, options = {}) => {
   const targetWin = getTargetWindow(event);
   if (!targetWin) return null;
 
+  const kind = options.kind === 'texture' ? 'texture' : 'model';
   const extensions = options.extensions || [
     'glb',
     'gltf',
     'obj',
     'stl',
     'ply',
+    'fbx',
+    'dae',
     'babylon',
+    'splat',
+    'spz',
+    'sog',
     'bin',
     'png',
     'jpg',
@@ -526,11 +776,13 @@ ipcMain.handle('dialog:openFiles', async (event, options = {}) => {
     properties.push('multiSelections');
   }
 
+  const defaultPath = getExistingDirectory(options.defaultPath) || getDefaultDirectory(kind);
   const result = await dialog.showOpenDialog(targetWin, {
     title: options.title || 'Open 3D Model',
+    ...(defaultPath ? { defaultPath } : {}),
     properties,
     filters: [
-      { name: '3D Models & Assets', extensions },
+      { name: kind === 'texture' ? 'Image Textures' : '3D Models & Assets', extensions },
       { name: 'All Files', extensions: ['*'] },
     ],
   });
@@ -539,8 +791,40 @@ ipcMain.handle('dialog:openFiles', async (event, options = {}) => {
     return null;
   }
 
-  targetWin._hasLoadedDocument = true;
+  rememberDirectoryForFile(result.filePaths[0], kind);
+  if (kind === 'model') {
+    targetWin._hasLoadedDocument = true;
+    const primaryModel = result.filePaths.find((fp) => MODEL_EXTENSIONS.has(path.extname(fp).toLowerCase()));
+    if (primaryModel) {
+      addRecentFile(primaryModel);
+    }
+  }
   return resolveFilePayloads(result.filePaths);
+});
+
+ipcMain.handle('recent:list', () => {
+  return getRecentFiles();
+});
+
+ipcMain.handle('recent:open', async (event, filePath) => {
+  const targetWin = getTargetWindow(event);
+  if (!targetWin || !filePath || typeof filePath !== 'string') {
+    return { ok: false, missing: true };
+  }
+  const normalized = path.resolve(filePath);
+  if (!fs.existsSync(normalized) || !fs.statSync(normalized).isFile()) {
+    removeRecentFile(normalized);
+    return { ok: false, missing: true };
+  }
+  rememberDirectoryForFile(normalized, 'model');
+  addRecentFile(normalized);
+  targetWin._hasLoadedDocument = true;
+  return { ok: true, payloads: resolveFilePayloads([normalized]) };
+});
+
+ipcMain.handle('recent:clear', () => {
+  clearRecentFiles();
+  return { ok: true };
 });
 
 ipcMain.handle('dialog:saveFile', async (event, options = {}) => {
@@ -548,13 +832,21 @@ ipcMain.handle('dialog:saveFile', async (event, options = {}) => {
   if (!targetWin || !options.data) return { saved: false };
 
   const format = (options.format || 'glb').toLowerCase();
-  const defaultPath = options.defaultPath || `model_edited.${format}`;
+  const rawDefaultPath = options.defaultPath || `model_edited.${format}`;
+  const lastDir = getDefaultDirectory('model');
+  const defaultPath =
+    path.isAbsolute(rawDefaultPath) || !lastDir
+      ? rawDefaultPath
+      : path.join(lastDir, path.basename(rawDefaultPath));
 
   const filterMap = {
     glb: { name: 'Binary glTF (.glb)', extensions: ['glb'] },
     gltf: { name: 'glTF 2.0 (.gltf)', extensions: ['gltf'] },
+    babylon: { name: 'Babylon.js Scene (.babylon)', extensions: ['babylon'] },
     obj: { name: 'Wavefront OBJ (.obj)', extensions: ['obj'] },
     stl: { name: 'Stereolithography STL (.stl)', extensions: ['stl'] },
+    ply: { name: 'PLY Point Cloud / Mesh (.ply)', extensions: ['ply'] },
+    splat: { name: 'Gaussian Splat (.splat)', extensions: ['splat'] },
   };
 
   const primaryFilter = filterMap[format] || { name: '3D Model', extensions: [format] };
@@ -570,10 +862,8 @@ ipcMain.handle('dialog:saveFile', async (event, options = {}) => {
   }
 
   fs.writeFileSync(result.filePath, Buffer.from(options.data));
-
-  if (process.platform === 'darwin') {
-    app.addRecentDocument(result.filePath);
-  }
+  rememberDirectoryForFile(result.filePath, 'model');
+  addRecentFile(result.filePath);
 
   return { saved: true, filePath: result.filePath };
 });

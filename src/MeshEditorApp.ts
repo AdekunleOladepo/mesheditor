@@ -37,6 +37,7 @@ import {
   MeshEditorSettings,
   MeshEditorUITheme,
   ModelingPanelUIService,
+  RecentFilesService,
   SceneOutlinerService,
   SETTINGS_STORAGE_KEY,
   SettingsUIService,
@@ -161,6 +162,7 @@ export class MeshEditorApp {
   public readonly inputAndFiles: InputAndFileService = new InputAndFileService(this as unknown as MeshEditorAppHost);
   public readonly modelingPanelsUI: ModelingPanelUIService = new ModelingPanelUIService(this as unknown as MeshEditorAppHost);
   public readonly mcpRelayService: MCPRelayService = new MCPRelayService(this as unknown as MeshEditorAppHost);
+  public readonly recentFiles: RecentFilesService = new RecentFilesService(this as unknown as MeshEditorAppHost);
 
   // Feature UI Services
   public readonly sculptUI: SculptUIService = new SculptUIService(this as unknown as MeshEditorAppHost);
@@ -446,6 +448,10 @@ export class MeshEditorApp {
         this.adapter.onModelLoaded?.(filename, this);
         options.events?.onModelLoaded?.(filename);
       },
+      onRecentSourceLoaded: (info) => {
+        void this.recentFiles.recordLoadedSource(info);
+        options.events?.onRecentSourceLoaded?.(info);
+      },
       onTexturesChanged: () => {
         this.updateMaterialGUI();
         this.updateDecalUI();
@@ -514,6 +520,9 @@ export class MeshEditorApp {
     } catch (err) {
       console.warn('[MeshEditor] Failed to initialize platform adapter:', err);
     }
+
+    // Initialize File -> Open Recent submenu after adapter is ready
+    this.recentFiles.init();
 
     // Set initial layout mode (defaults to Dock)
     const rawSavedLayout = localStorage.getItem('mesheditor_layout_mode');
@@ -607,6 +616,8 @@ export class MeshEditorApp {
     this.adapter.dispose?.();
     this.adapter = adapter;
     this.adapter.initialize?.(this);
+    this.recentFiles.bindAdapter();
+    void this.recentFiles.refresh();
   }
 
   public async triggerOpenModel(): Promise<void> {
@@ -666,6 +677,7 @@ export class MeshEditorApp {
       this.toastTimerId = null;
     }
     this.toolsMenu.dispose();
+    this.recentFiles.dispose();
     this.helpModals.dispose();
     this.orientationGizmo?.dispose();
     this.orientationGizmo = null;
@@ -1178,6 +1190,7 @@ export class MeshEditorApp {
   public closeAllDropdowns(options: { restoreFocusTarget?: HTMLElement | null; fromPointer?: boolean } = {}): void {
     this.clearToolsHoverPreviewTimer();
     this.closeAllToolSubmenus();
+    this.recentFiles.closeSubmenu();
     const rootToolsMenu = this.getElement('menuTools') || document.getElementById('menuTools');
     const btnTools = this.getElement('btnDropdownTools') || document.getElementById('btnDropdownTools');
     if (rootToolsMenu) {

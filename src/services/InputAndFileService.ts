@@ -393,8 +393,11 @@ export class InputAndFileService {
           this.app.closeExportDialog();
           this.app.closeScreenshotDialog();
           this.app.closeAboutModal();
-        } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && key === 's') {
+        } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && (key === 's' || key === 'o' || key === 'i')) {
           e.preventDefault();
+        } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && key === 'e') {
+          e.preventDefault();
+          this.app.openExportDialog();
         } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && key === 'p') {
           e.preventDefault();
           this.app.openScreenshotDialog();
@@ -440,10 +443,16 @@ export class InputAndFileService {
       } else if ((e.metaKey || e.ctrlKey) && key === 'd') {
         e.preventDefault();
         this.app.service.duplicateSelectedMesh();
+      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && key === 'o') {
+        e.preventDefault();
+        void this.app.triggerOpenModel();
+      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && key === 'i') {
+        e.preventDefault();
+        void this.app.triggerImportModel();
       } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && key === 's') {
         e.preventDefault();
         void this.app.saveBabylonScene();
-      } else if ((e.metaKey || e.ctrlKey) && key === 'e') {
+      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && key === 'e') {
         e.preventDefault();
         this.app.openExportDialog();
       } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && key === 'p') {

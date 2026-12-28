@@ -8,6 +8,14 @@ export interface NativeFilePayload {
   mimeType?: string;
 }
 
+export interface RecentFileEntry {
+  id: string;
+  name: string;
+  path?: string;
+  url?: string;
+  timestamp: number;
+}
+
 export interface ElectronBridgeAPI {
   readonly isElectron: boolean;
   readonly platform: string; // 'darwin' | 'win32' | 'linux'
@@ -15,6 +23,8 @@ export interface ElectronBridgeAPI {
     title?: string;
     multiSelections?: boolean;
     extensions?: string[];
+    kind?: 'model' | 'texture';
+    defaultPath?: string;
   }): Promise<NativeFilePayload[] | null>;
   saveFileDialog(options: {
     title?: string;
@@ -22,6 +32,12 @@ export interface ElectronBridgeAPI {
     data: Uint8Array | ArrayBuffer;
     format?: string;
   }): Promise<{ saved: boolean; filePath?: string }>;
+  getRecentFiles?(): Promise<Array<{ path: string; name: string; timestamp: number }>>;
+  openRecentFile?(filePath: string): Promise<{ ok: boolean; missing?: boolean; payloads?: NativeFilePayload[] }>;
+  clearRecentFiles?(): Promise<{ ok: boolean }>;
+  onRecentFilesChanged?(
+    callback: (entries: Array<{ path: string; name: string; timestamp: number }>) => void
+  ): () => void;
   onMenuCommand(callback: (command: string, payload?: any) => void): () => void;
   onFileOpenFromOS?(callback: (payloads: NativeFilePayload[]) => void): () => void;
   notifyReady?(): void;
@@ -107,6 +123,27 @@ export interface MeshEditorPlatformAdapter {
    * Optional notification hook invoked when the user starts a fresh new scene.
    */
   onNewScene?(app: MeshEditorApp): void;
+
+  /**
+   * Optional hook returning recently opened/saved files for the File > Open Recent submenu.
+   */
+  getRecentFiles?(): Promise<RecentFileEntry[]>;
+
+  /**
+   * Optional hook to open a selected recent file entry.
+   * Return `true` if handled by the adapter.
+   */
+  openRecentFile?(entry: RecentFileEntry, app: MeshEditorApp): Promise<boolean>;
+
+  /**
+   * Optional hook to clear the recent files history.
+   */
+  clearRecentFiles?(): Promise<void>;
+
+  /**
+   * Optional subscription to external recent-file list updates (e.g. from Electron main process).
+   */
+  onRecentFilesChanged?(callback: (entries: RecentFileEntry[]) => void): () => void;
 
   /**
    * Cleanup resources when the editor is disposed.

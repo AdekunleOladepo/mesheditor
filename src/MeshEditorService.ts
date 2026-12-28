@@ -11029,6 +11029,254 @@ export class MeshEditorService {
     return true;
   }
 
+  /**
+   * Collects all referenced Texture instances from a set of materials (covering active
+   * and nested PBR/Standard/Terrain texture slots) and ensures every texture serializes
+   * with a clean non-data name and an embedded `data:image/...;base64,...` buffer so
+   * saved `.babylon` files are 100% self-contained and reload with all textures intact.
+   * Returns a restore callback that reverts all temporary property changes after export.
+   */
+  private async prepareTexturesForBabylonSerialization(materials: Iterable<Material>): Promise<() => void> {
+    const textures = new Set<Texture>();
+
+    const collectTex = (candidate: any) => {
+      if (!candidate || candidate.isCube || candidate.isRenderTarget || candidate.isVideo) return;
+      if (candidate instanceof Texture) {
+        textures.add(candidate);
+      }
+    };
+
+    for (const mat of materials) {
+      if (!mat) continue;
+      if (typeof mat.getActiveTextures === 'function') {
+        for (const t of mat.getActiveTextures()) {
+          collectTex(t);
+        }
+      }
+      if (mat instanceof PBRMaterial) {
+        collectTex(mat.albedoTexture);
+        collectTex(mat.bumpTexture);
+        collectTex(mat.metallicTexture);
+        collectTex(mat.microSurfaceTexture);
+        collectTex(mat.reflectivityTexture);
+        collectTex(mat.ambientTexture);
+        collectTex(mat.opacityTexture);
+        collectTex(mat.emissiveTexture);
+        collectTex(mat.lightmapTexture);
+        collectTex(mat.metallicReflectanceTexture);
+        collectTex(mat.reflectanceTexture);
+        collectTex(mat.clearCoat?.texture);
+        collectTex(mat.clearCoat?.bumpTexture);
+        collectTex(mat.clearCoat?.textureRoughness);
+        collectTex(mat.sheen?.texture);
+        collectTex(mat.sheen?.textureRoughness);
+        collectTex(mat.subSurface?.thicknessTexture);
+        collectTex(mat.anisotropy?.texture);
+        collectTex(mat.iridescence?.texture);
+        collectTex(mat.iridescence?.thicknessTexture);
+      } else if (mat instanceof StandardMaterial) {
+        collectTex(mat.diffuseTexture);
+        collectTex(mat.bumpTexture);
+        collectTex(mat.specularTexture);
+        collectTex(mat.ambientTexture);
+        collectTex(mat.opacityTexture);
+        collectTex(mat.emissiveTexture);
+        collectTex(mat.lightmapTexture);
+      } else if (mat instanceof TerrainMaterial) {
+        collectTex(mat.mixTexture);
+        collectTex(mat.diffuseTexture1);
+        collectTex(mat.diffuseTexture2);
+        collectTex(mat.diffuseTexture3);
+        collectTex(mat.bumpTexture1);
+        collectTex(mat.bumpTexture2);
+        collectTex(mat.bumpTexture3);
+      }
+    }
+
+    const bytesToBase64 = (bytes: Uint8Array): string => {
+      const nodeBuffer = (
+        globalThis as unknown as { Buffer?: { from(data: Uint8Array): { toString(enc: string): string } } }
+      ).Buffer;
+      if (nodeBuffer) {
+        return nodeBuffer.from(bytes).toString('base64');
+      }
+      let binary = '';
+      const chunkSize = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunkSize) {
+        const sub = bytes.subarray(i, Math.min(bytes.length, i + chunkSize));
+        binary += String.fromCharCode.apply(null, Array.from(sub));
+      }
+      return typeof btoa === 'function' ? btoa(binary) : '';
+    };
+
+    const detectImageMime = (bytes: Uint8Array, fallback = 'image/png'): string => {
+      if (bytes.length >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+        return 'image/png';
+      }
+      if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+        return 'image/jpeg';
+      }
+      if (bytes.length >= 4 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) {
+        return 'image/webp';
+      }
+      return fallback;
+    };
+
+    const resolveDataUrl = async (tex: Texture): Promise<string> => {
+      const isBase64ImageDataUrl = (u: string): boolean =>
+        /^data:image\/[a-zA-Z0-9+.-]+;base64,/i.test(u);
+
+      if (typeof tex.url === 'string' && isBase64ImageDataUrl(tex.url)) {
+        return tex.url;
+      }
+
+      const resolved = this.resolveTextureImageUrl(tex);
+      if (resolved && isBase64ImageDataUrl(resolved)) {
+        return resolved;
+      }
+
+      const blobCandidate =
+        (typeof tex.url === 'string' && tex.url.startsWith('blob:') ? tex.url : '') ||
+        (resolved && resolved.startsWith('blob:') ? resolved : '');
+      if (blobCandidate && typeof fetch === 'function') {
+        try {
+          const resp = await fetch(blobCandidate);
+          if (resp.ok) {
+            const buf = await resp.arrayBuffer();
+            const bytes = new Uint8Array(buf);
+            if (bytes.length > 0) {
+              const headerMime = (resp.headers.get('content-type') || '').split(';')[0].trim();
+              const mimeType = headerMime.startsWith('image/') ? headerMime : detectImageMime(bytes);
+              const b64 = bytesToBase64(bytes);
+              if (b64) return `data:${mimeType};base64,${b64}`;
+            }
+          }
+        } catch {
+          // Fall through to canvas / pixel readback
+        }
+      }
+
+      if (typeof document !== 'undefined') {
+        const source = (tex as any)._texture?._source;
+        const isDrawableSource =
+          source &&
+          ((typeof HTMLImageElement !== 'undefined' && source instanceof HTMLImageElement && source.naturalWidth > 0) ||
+            (typeof ImageBitmap !== 'undefined' && source instanceof ImageBitmap && source.width > 0) ||
+            (typeof HTMLCanvasElement !== 'undefined' && source instanceof HTMLCanvasElement && source.width > 0));
+        if (isDrawableSource) {
+          try {
+            const w = (source as any).naturalWidth || (source as any).width;
+            const h = (source as any).naturalHeight || (source as any).height;
+            if (w > 0 && h > 0) {
+              const canvas = document.createElement('canvas');
+              canvas.width = w;
+              canvas.height = h;
+              const ctx = canvas.getContext('2d');
+              if (ctx) {
+                ctx.drawImage(source, 0, 0, w, h);
+                const dataUrl = canvas.toDataURL('image/png');
+                if (isBase64ImageDataUrl(dataUrl)) return dataUrl;
+              }
+            }
+          } catch {
+            // Fall through to GPU pixel readback
+          }
+        }
+
+        // GPU readback fallback (e.g. RawTexture or GLB textures whose CPU buffer was cleared)
+        try {
+          const size = tex.getSize();
+          if (size && size.width > 0 && size.height > 0 && typeof tex.readPixels === 'function') {
+            const pixels = await tex.readPixels();
+            const pixelCount = size.width * size.height * 4;
+            if (pixels && (pixels instanceof Float32Array ? pixels.length >= pixelCount : pixels.byteLength >= pixelCount)) {
+              let rgba: Uint8ClampedArray;
+              if (pixels instanceof Float32Array) {
+                rgba = new Uint8ClampedArray(pixelCount);
+                for (let i = 0; i < pixelCount; i++) {
+                  rgba[i] = Math.max(0, Math.min(255, Math.round(pixels[i] * 255)));
+                }
+              } else {
+                rgba = new Uint8ClampedArray(
+                  pixels.buffer,
+                  pixels.byteOffset,
+                  pixelCount
+                );
+              }
+              const srcCanvas = document.createElement('canvas');
+              srcCanvas.width = size.width;
+              srcCanvas.height = size.height;
+              const srcCtx = srcCanvas.getContext('2d');
+              if (srcCtx) {
+                srcCtx.putImageData(new ImageData(new Uint8ClampedArray(rgba), size.width, size.height), 0, 0);
+                if (tex.invertY) {
+                  const flipped = document.createElement('canvas');
+                  flipped.width = size.width;
+                  flipped.height = size.height;
+                  const fCtx = flipped.getContext('2d');
+                  if (fCtx) {
+                    fCtx.translate(0, size.height);
+                    fCtx.scale(1, -1);
+                    fCtx.drawImage(srcCanvas, 0, 0);
+                    const dataUrl = flipped.toDataURL('image/png');
+                    if (isBase64ImageDataUrl(dataUrl)) return dataUrl;
+                  }
+                }
+                const dataUrl = srcCanvas.toDataURL('image/png');
+                if (isBase64ImageDataUrl(dataUrl)) return dataUrl;
+              }
+            }
+          }
+        } catch {
+          // Ignore readback errors in headless/NullEngine environments
+        }
+      }
+
+      return '';
+    };
+
+    const restorations: Array<{ tex: Texture; name: string; url: Nullable<string>; buffer: any }> = [];
+    let texIdx = 0;
+
+    for (const tex of textures) {
+      texIdx++;
+      const origName = tex.name;
+      const origUrl = tex.url;
+      const origBuffer = (tex as any)._buffer;
+
+      const dataUrl = await resolveDataUrl(tex);
+      const mimeExtMatch = dataUrl.match(/^data:image\/([a-zA-Z0-9+.-]+);base64,/i);
+      const ext = mimeExtMatch ? (mimeExtMatch[1].toLowerCase() === 'jpeg' ? 'jpg' : mimeExtMatch[1].toLowerCase()) : 'png';
+      const needsCleanName =
+        !origName ||
+        origName.startsWith('data:') ||
+        origName.startsWith('blob:');
+      const cleanName = needsCleanName ? `texture_${texIdx}.${ext}` : origName;
+
+      if (dataUrl) {
+        restorations.push({ tex, name: origName, url: origUrl, buffer: origBuffer });
+        tex.name = cleanName;
+        (tex as any)._buffer = dataUrl;
+        // Keep url clean (non-data, non-blob) so SceneSerializer embeds the payload once in `base64String`
+        // without duplicating megabytes or leaking unresolvable glTF `data:<uuid>#imageN` URLs.
+        tex.url = cleanName;
+      } else if (needsCleanName) {
+        restorations.push({ tex, name: origName, url: origUrl, buffer: origBuffer });
+        tex.name = cleanName;
+      }
+    }
+
+    return () => {
+      for (let i = restorations.length - 1; i >= 0; i--) {
+        const { tex, name, url, buffer } = restorations[i];
+        if (!tex) continue;
+        tex.name = name;
+        tex.url = url;
+        (tex as any)._buffer = buffer;
+      }
+    };
+  }
+
   public async exportCurrentModel(options?: Partial<ExportOptions>): Promise<void> {
     const opts: ExportOptions = {
       format: (options?.format || this.exportParams.format || 'glb') as ExportOptions['format'],
@@ -11040,6 +11288,14 @@ export class MeshEditorService {
 
     const format = opts.format.toLowerCase() as ExportOptions['format'];
     this.events.onStatusChanged?.(`Exporting as ${format.toUpperCase()}...`, true);
+
+    // Temporarily suspend the multi-selection proxy node so selected meshes are restored
+    // to their real parents & world transforms (prevents Babylon's inherited `doNotSerialize`
+    // from dropping every selected mesh and prevents proxy-offset transforms in exports).
+    const hadSelectionProxy = this.selectionProxyActive;
+    if (hadSelectionProxy) {
+      this.clearSelectionProxy();
+    }
 
     // Fuse any unmerged decals into their target meshes prior to export
     if (this.decalController && this.decalController.getUnmergedDecals().length > 0) {
@@ -11229,15 +11485,16 @@ export class MeshEditorService {
         const markDoNotSerialize = (target: any, value: boolean): void => {
           if (!target) return;
           if (!originalDoNotSerialize.has(target)) {
-            originalDoNotSerialize.set(target, !!target.doNotSerialize);
+            const ownFlag = Object.prototype.hasOwnProperty.call(target, '_doNotSerialize')
+              ? !!target._doNotSerialize
+              : !!target.doNotSerialize;
+            originalDoNotSerialize.set(target, ownFlag);
           }
-          if (value) {
-            target.doNotSerialize = true;
-          }
+          target.doNotSerialize = value;
         };
 
         // Determine exported meshes and collect only the materials, multiMaterials,
-        // skeletons, and bone nodes actively referenced by them.
+        // skeletons, bone nodes, and ancestor containers actively referenced by them.
         const exportedMeshes = new Set<AbstractMesh>();
         const usedMaterials = new Set<Material>();
         const usedMultiMaterials = new Set<MultiMaterial>();
@@ -11269,6 +11526,19 @@ export class MeshEditorService {
           }
         }
 
+        // Preserve every non-helper ancestor of exported meshes (e.g. 0-vertex root Meshes
+        // or TransformNode groups). Babylon inherits `doNotSerialize` from parent nodes,
+        // so marking any ancestor `doNotSerialize = true` would drop all its child meshes.
+        const requiredAncestors = new Set<any>();
+        for (const mesh of exportedMeshes) {
+          let parent: any = mesh.parent;
+          while (parent) {
+            if (parent.isDisposed?.() || this.isEditorHelper(parent)) break;
+            requiredAncestors.add(parent);
+            parent = parent.parent;
+          }
+        }
+
         const excludedEditorNodes: any[] = [
           this.camera,
           this.ambientLight,
@@ -11282,13 +11552,13 @@ export class MeshEditorService {
         }
 
         for (const mesh of this.scene.meshes) {
-          markDoNotSerialize(mesh, !exportedMeshes.has(mesh));
+          markDoNotSerialize(mesh, !exportedMeshes.has(mesh) && !requiredAncestors.has(mesh));
         }
 
         for (const tNode of this.scene.transformNodes) {
           if (!tNode) continue;
-          let excludeNode = !this.shouldExportNode(tNode, opts.selectedOnly);
-          if (!excludeNode && tNode.metadata?.isBoneNode) {
+          let excludeNode = !requiredAncestors.has(tNode) && !this.shouldExportNode(tNode, opts.selectedOnly);
+          if (!excludeNode && !requiredAncestors.has(tNode) && tNode.metadata?.isBoneNode) {
             const belongsToExportedRig =
               usedBoneTransformNodes.has(tNode) ||
               (typeof tNode.metadata?.skeletonId === 'string' &&
@@ -11314,8 +11584,10 @@ export class MeshEditorService {
           markDoNotSerialize(skel, !usedSkeletons.has(skel));
         }
 
+        const restoreBabylonTextures = await this.prepareTexturesForBabylonSerialization(usedMaterials);
+
         try {
-          const serialized = SceneSerializer.Serialize(this.scene);
+          const serialized = await SceneSerializer.SerializeAsync(this.scene);
 
           // SceneSerializer does not check doNotSerialize on multiMaterials, so filter out orphaned entries.
           if (Array.isArray(serialized.multiMaterials)) {
@@ -11398,6 +11670,7 @@ export class MeshEditorService {
             setTimeout(() => URL.revokeObjectURL(url), 5000);
           };
         } finally {
+          restoreBabylonTextures();
           for (const [target, original] of originalDoNotSerialize.entries()) {
             target.doNotSerialize = original;
           }
@@ -11452,10 +11725,17 @@ export class MeshEditorService {
       this.heightmapController?.restoreMeshesAfterExport();
       this.texturePaintController?.restoreAfterExport();
       this.weightPaintController?.restoreMeshesAfterExport();
+      if (hadSelectionProxy && this.selectedNodes.filter((n) => !n.isDisposed()).length > 1) {
+        this.setupSelectionProxy();
+      }
     }
   }
 
   public async exportToGLBBlob(filename: string = 'model'): Promise<Blob> {
+    const hadSelectionProxy = this.selectionProxyActive;
+    if (hadSelectionProxy) {
+      this.clearSelectionProxy();
+    }
     if (this.decalController && this.decalController.getUnmergedDecals().length > 0) {
       this.decalController.mergeAllDecalsIntoMeshes();
     }
@@ -11500,6 +11780,9 @@ export class MeshEditorService {
       this.heightmapController?.restoreMeshesAfterExport();
       this.texturePaintController?.restoreAfterExport();
       this.weightPaintController?.restoreMeshesAfterExport();
+      if (hadSelectionProxy && this.selectedNodes.filter((n) => !n.isDisposed()).length > 1) {
+        this.setupSelectionProxy();
+      }
     }
   }
 
@@ -11777,6 +12060,7 @@ export class MeshEditorService {
 
       this.markDocumentClean();
       this.events.onModelLoaded?.(displayName);
+      this.events.onRecentSourceLoaded?.({ name: displayName, files: initialValid });
       this.events.onToast?.(`File "${displayName}" loaded successfully!`, 'success');
       this.events.onStatusChanged?.('Ready');
     } catch (err: any) {
@@ -11926,6 +12210,7 @@ export class MeshEditorService {
 
       this.markDocumentClean();
       this.events.onModelLoaded?.(filename);
+      this.events.onRecentSourceLoaded?.({ name: filename, url });
       this.events.onToast?.(`Model "${filename}" loaded successfully!`, 'success');
       this.events.onStatusChanged?.('Ready');
     } catch (err: any) {
@@ -12074,12 +12359,8 @@ export class MeshEditorService {
 
     this.events.onSceneModified?.();
 
-    const firstGeoMesh = this.importedMeshes.find((m) => m.name !== '__root__' && m.getTotalVertices() > 0);
-    if (firstGeoMesh) {
-      this.selectMesh(firstGeoMesh);
-    } else if (this.importedMeshes.length > 0) {
-      this.selectMesh(this.importedMeshes[0]);
-    }
+    // Do not auto-select any mesh after opening a file
+    this.selectNodes([]);
   }
 
   private centerSceneToOrigin(): void {

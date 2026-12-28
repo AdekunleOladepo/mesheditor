@@ -12,6 +12,7 @@ import {
   Skeleton,
   StandardMaterial,
   SubMesh,
+  Texture,
   TransformNode,
   Vector3,
   VertexBuffer,
@@ -1974,6 +1975,157 @@ describe('MeshEditorService Integration Tests (Babylon NullEngine)', () => {
 
       expect(onExportSpy).not.toHaveBeenCalled();
       expect(onToastSpy).toHaveBeenCalledWith(expect.stringContaining('No exportable meshes'), 'error');
+    });
+
+    it('exports multi-selected AI-style scenes without __root__ when selectionProxyNode is active and preserves exact world transforms', async () => {
+      service.clearModel();
+
+      const body = service.createPrimitive(defaultPrimitiveConfig({ shape: 'Box', name: 'AI_Body' }));
+      body.position.set(0, 0.5, 0);
+      const head = service.createPrimitive(defaultPrimitiveConfig({ shape: 'Sphere', name: 'AI_Head' }));
+      head.position.set(0, 1.5, 0);
+      const wing = service.createPrimitive(defaultPrimitiveConfig({ shape: 'Cylinder', name: 'AI_Wing' }));
+      wing.position.set(1.2, 0.8, -0.2);
+
+      // Mimic AIAgentService post-generation multi-selection (activates editor_selection_proxy)
+      service.selectNodes([body, head, wing]);
+      expect(service.selectionProxyActive).toBe(true);
+      expect(body.parent).toBe(service.selectionProxyNode);
+
+      let exportedBlob: Blob | null = null;
+      const onToastSpy = vi.fn();
+      service.events.onToast = onToastSpy;
+      service.events.onExportModel = async (blob, _filename, format) => {
+        if (format === 'babylon') exportedBlob = blob;
+        return true;
+      };
+
+      await service.exportCurrentModel({ format: 'babylon', filename: 'ai_multi_scene' });
+
+      expect(exportedBlob).not.toBeNull();
+      const jsonText = await (exportedBlob as unknown as Blob).text();
+      const parsed = JSON.parse(jsonText);
+
+      // All 3 meshes must be serialized (none dropped by inherited doNotSerialize from selectionProxyNode)
+      expect(parsed.meshes.map((m: any) => m.name)).toEqual(
+        expect.arrayContaining([body.name, head.name, wing.name])
+      );
+      expect(parsed.meshes).toHaveLength(3);
+
+      // No serialized mesh may reference editor_selection_proxy as parent, and positions must be exact
+      for (const sm of parsed.meshes) {
+        expect(sm.parentId).not.toBe('editor_selection_proxy');
+      }
+      const serializedHead = parsed.meshes.find((m: any) => m.name === head.name);
+      expect(serializedHead.position[1]).toBeCloseTo(1.5, 3);
+
+      // Selection proxy must be restored after export
+      expect(service.selectionProxyActive).toBe(true);
+
+      // Reload into a fresh scene and confirm all 3 meshes load cleanly
+      const verifyScene = new Scene(engine);
+      try {
+        const res = await SceneLoader.ImportMeshAsync('', '', 'data:' + jsonText, verifyScene, undefined, '.babylon');
+        expect(res.meshes).toHaveLength(3);
+      } finally {
+        verifyScene.dispose();
+      }
+    });
+
+    it('preserves 0-vertex parent Mesh containers and their children in .babylon exports', async () => {
+      service.clearModel();
+
+      const container = new Mesh('AI_ModelContainer', service.scene);
+      container.position.set(2, 0, -1);
+      const childBox = service.createPrimitive(defaultPrimitiveConfig({ shape: 'Box', name: 'ContainedBox' }));
+      childBox.parent = container;
+      childBox.position.set(0, 1, 0);
+
+      let exportedBlob: Blob | null = null;
+      service.events.onExportModel = async (blob, _filename, format) => {
+        if (format === 'babylon') exportedBlob = blob;
+        return true;
+      };
+
+      await service.exportCurrentModel({ format: 'babylon', filename: 'parent_mesh_container' });
+
+      expect(exportedBlob).not.toBeNull();
+      const parsed = JSON.parse(await (exportedBlob as unknown as Blob).text());
+      const names = parsed.meshes.map((m: any) => m.name);
+      expect(names).toContain('AI_ModelContainer');
+      expect(names).toContain(childBox.name);
+    });
+
+    it('embeds data-URL, empty-named, and GLB binary buffer textures cleanly in .babylon exports without mutating live textures', async () => {
+      service.clearModel();
+
+      const tinyPng =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+      const pngBytes = Uint8Array.from(atob(tinyPng.split(',')[1]), (c) => c.charCodeAt(0));
+
+      // 1. Mesh with new Texture(dataUrl, scene) where name === url (Babylon normally clears url and loses base64)
+      const meshA = service.createPrimitive(defaultPrimitiveConfig({ shape: 'Box', name: 'DataUrlMesh' }));
+      const matA = new PBRMaterial('DataUrlMat', service.scene);
+      const texA = new Texture(tinyPng, service.scene, false, false);
+      matA.albedoTexture = texA;
+      meshA.material = matA;
+
+      // 2. Mesh with GLB-style texture (url = data:<uuid>#image0, _buffer = Uint8Array) and empty-named bump texture
+      const meshB = service.createPrimitive(defaultPrimitiveConfig({ shape: 'Sphere', name: 'GlbTexMesh' }));
+      const matB = new PBRMaterial('GlbTexMat', service.scene);
+      const glbTex = new Texture('data:uuid-glb-1234#image0', service.scene, false, false);
+      glbTex.name = 'GlbMat (Base Color)';
+      (glbTex as any)._buffer = pngBytes;
+      (glbTex as any)._mimeType = 'image/png';
+      matB.albedoTexture = glbTex;
+
+      const emptyNameBump = new Texture(tinyPng, service.scene, false, false);
+      emptyNameBump.name = '';
+      matB.bumpTexture = emptyNameBump;
+      meshB.material = matB;
+
+      let exportedBlob: Blob | null = null;
+      service.events.onExportModel = async (blob, _filename, format) => {
+        if (format === 'babylon') exportedBlob = blob;
+        return true;
+      };
+
+      await service.exportCurrentModel({ format: 'babylon', filename: 'textured_scene' });
+
+      expect(exportedBlob).not.toBeNull();
+      const jsonText = await (exportedBlob as unknown as Blob).text();
+      const parsed = JSON.parse(jsonText);
+
+      const serMatA = parsed.materials.find((m: any) => m.name === 'DataUrlMat');
+      expect(serMatA?.albedoTexture).toBeDefined();
+      expect(serMatA.albedoTexture.base64String).toMatch(/^data:image\/png;base64,/);
+      expect(serMatA.albedoTexture.name).not.toMatch(/^data:/);
+      expect(serMatA.albedoTexture.url).not.toMatch(/^data:/);
+
+      const serMatB = parsed.materials.find((m: any) => m.name === 'GlbTexMat');
+      expect(serMatB?.albedoTexture).toBeDefined();
+      expect(serMatB.albedoTexture.base64String).toMatch(/^data:image\/png;base64,/);
+      expect(serMatB.albedoTexture.url).not.toContain('uuid-glb-1234');
+      expect(serMatB?.bumpTexture).toBeDefined();
+      expect(serMatB.bumpTexture.base64String).toMatch(/^data:image\/png;base64,/);
+
+      // Live scene textures must remain unmodified after export
+      expect(texA.url).toBe(tinyPng);
+      expect(glbTex.url).toBe('data:uuid-glb-1234#image0');
+      expect(emptyNameBump.name).toBe('');
+
+      // Reload into a fresh scene and verify all textures survive round-trip
+      const verifyScene = new Scene(engine);
+      try {
+        await SceneLoader.ImportMeshAsync('', '', 'data:' + jsonText, verifyScene, undefined, '.babylon');
+        const loadedMatA = verifyScene.getMaterialByName('DataUrlMat') as PBRMaterial;
+        const loadedMatB = verifyScene.getMaterialByName('GlbTexMat') as PBRMaterial;
+        expect(loadedMatA?.albedoTexture).toBeTruthy();
+        expect(loadedMatB?.albedoTexture).toBeTruthy();
+        expect(loadedMatB?.bumpTexture).toBeTruthy();
+      } finally {
+        verifyScene.dispose();
+      }
     });
 
     it('excludes deleted meshes when exporting GLTF/GLB and restores them on undo', async () => {

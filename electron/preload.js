@@ -12,6 +12,22 @@ contextBridge.exposeInMainWorld('meshEditorElectron', {
 
   saveFileDialog: (options) => ipcRenderer.invoke('dialog:saveFile', options),
 
+  getRecentFiles: () => ipcRenderer.invoke('recent:list'),
+
+  openRecentFile: (filePath) => ipcRenderer.invoke('recent:open', filePath),
+
+  clearRecentFiles: () => ipcRenderer.invoke('recent:clear'),
+
+  onRecentFilesChanged: (callback) => {
+    const listener = (_event, entries) => {
+      callback(entries);
+    };
+    ipcRenderer.on('recent:updated', listener);
+    return () => {
+      ipcRenderer.removeListener('recent:updated', listener);
+    };
+  },
+
   onMenuCommand: (callback) => {
     const listener = (_event, command, payload) => {
       callback(command, payload);

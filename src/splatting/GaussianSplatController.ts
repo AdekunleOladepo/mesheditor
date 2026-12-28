@@ -314,13 +314,17 @@ export class GaussianSplatController {
           this.service.importedMeshes.push(m);
         }
       }
-      if (regularMeshes.length > 0) {
+      if (options.replaceScene) {
+        this.service.selectNodes([]);
+      } else if (regularMeshes.length > 0) {
         this.service.selectMesh(regularMeshes[0]);
       }
     } else {
       const prevSelected = [...this.service.selectedNodes];
-      this.service.selectMesh(added[0]);
-      if (!options.replaceScene) {
+      if (options.replaceScene) {
+        this.service.selectNodes([]);
+      } else {
+        this.service.selectMesh(added[0]);
         this.service.recordAction({
           name: `Import Splat "${file.name}"`,
           undo: () => {

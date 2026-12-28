@@ -18,3 +18,4 @@ export { SceneOutlinerService } from './SceneOutlinerService';
 export { InputAndFileService } from './InputAndFileService';
 export { ModelingPanelUIService } from './ModelingPanelUIService';
 export { MCPRelayService } from './MCPRelayService';
+export { RecentFilesService } from './RecentFilesService';

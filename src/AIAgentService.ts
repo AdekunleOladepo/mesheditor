@@ -1915,12 +1915,16 @@ export class AIAgentService {
     });
   }
 
+  private static readonly BABYLON_SCRIPT_CODE_PATTERN =
+    /\b(?:MeshBuilder\.|new\s+(?:BABYLON\.)?(?:PBRMaterial|StandardMaterial|Mesh)|registerMesh\s*\(|getMesh\s*\(|getBounds\s*\(|getPolyCount\s*\(|ExtrudePolygon|CreateRibbon|CSG2?\b|createPBRMaterial\s*\(|createPBRFromCanvas\s*\(|createFacadeMaterial\s*\(|createWaterMaterial\s*\(|generatePBRTexture\s*\(|paintVertexGradient\s*\(|paintVertexRegions\s*\(|autoUV\s*\(|applyWorldUV\s*\(|createSDFMesh\s*\(|createTube\s*\(|createLoft\s*\(|createBeveledBox\s*\(|bevelMesh\s*\(|extrudeShape2D\s*\(|createSweptProfile\s*\(|createLathe\s*\(|createWallWithOpenings\s*\(|createArch\s*\(|createColumn\s*\(|createStairs\s*\(|createRoof\s*\(|createMolding\s*\(|createTree\s*\(|createFoliageCluster\s*\(|createTerrainPatch\s*\(|createHeightmap\s*\(|createTextMesh\s*\(|placeDecal\s*\(|mirrorMesh\s*\(|mergeMeshes\s*\(|separateMesh\s*\(|getHumanoidLandmarks\s*\(|booleanOp\s*\(|rigMesh\s*\(|subdSmooth\s*\(|solidifyMesh\s*\(|facetExtrude\s*\(|facetInset\s*\(|facetArc\s*\(|facetCutThrough\s*\(|subdivideMesh\s*\(|deformMesh\s*\(|applyStandProud\s*\(|retopologizeMesh\s*\(|uvUnwrap\s*\(|bakeTextures\s*\(|placeRelative\s*\(|placeOnSurface\s*\(|placeOnTop\s*\(|groundMesh\s*\(|arrayAlongPath\s*\(|radialArray\s*\(|gridArray\s*\(|scatterOnMesh\s*\(|scene\.getMeshByName\s*\(|service\.importedMeshes\b)/;
+
   public buildSystemPrompt(context?: {
     prompt?: string;
     hasImages?: boolean;
     sceneMeshCount?: number;
     checkZFighting?: boolean;
     mode?: 'create_or_update' | 'replace_scene';
+    isFollowUpTurn?: boolean;
   }): string {
     const selectedSkills = this.selectRelevantSkills(context);
     const activeSkillsText = selectedSkills
@@ -2048,13 +2052,20 @@ ${textureRule}
    - To add recessed or raised surface detail (windows, doors, panels, screens, inlays), prefer \`modeler_facet_inset\` (with non-zero \`depth\`, e.g. \`depth: -0.02\` or \`0.02\`) and \`modeler_facet_extrude\` (e.g. \`distance: 0.02\`), OR offset secondary meshes by at least \`0.01\` to \`0.03m\` along the face normal, OR carve cleanly with \`modeler_boolean_operation\`.
    ${checkZFightingEnabled ? `- Call \`modeler_check_z_fighting\` after assembling multi-part geometry to verify zero coplanar overlaps remain, and fix any flagged faces via \`modeler_facet_extrude\`, \`modeler_facet_inset\`, or \`modeler_transform_mesh\`.` : `- **Z-Fighting Check DISABLED by user**: Do NOT call \`modeler_check_z_fighting\`.`}`;
 
+    const followUpTurnSection = context?.isFollowUpTurn
+      ? `\n## Consecutive / Follow-Up Turn Tool Mandate
+- This is a **follow-up turn** in an active 3D Mesh Editor conversation. All enabled modeling tools (\`modeler_execute_babylon_code\` and any other enabled \`modeler_*\` tools) remain **live and ready to call**.
+- Any \`[Previous Script-First Code ...]\` block shown in the conversation history was executed via a \`modeler_execute_babylon_code\` tool call and is provided **for reference only**.
+- Whenever the user asks to add a missing part, fix a defect, adjust proportions, or modify the model, you **MUST** execute the change by calling \`modeler_execute_babylon_code\` (or another enabled \`modeler_*\` tool) directly in this turn. **NEVER** reply with raw code in chat text or only explain a fix without calling the tool.\n`
+      : '';
+
     return `You are the built-in 3D AI Mesh Agent in **Mesh Editor**.
 Your mission is to procedurally build high-quality 3D meshes or accurately update existing meshes directly in the active Babylon.js 3D scene from text prompts and/or reference images ("Text-to-Mesh", "Image-to-Mesh", "Text/Image-to-Mesh Update").
 
 You have built-in Babylon.js modeling tools (\`modeler_*\`) and the following built-in skills available:
 
 ${activeSkillsText}
-${externalImageGenSection}${neuralDelegationSection}${preserveSceneSection}
+${externalImageGenSection}${neuralDelegationSection}${preserveSceneSection}${followUpTurnSection}
 ## Current 3D Scene State
 \`\`\`json
 ${sceneStateJson}
@@ -2376,8 +2387,16 @@ ${executionRulesSection}`;
   }
 
   public async executeToolCall(toolName: string, rawArgs: any): Promise<string> {
+    const meshesBefore = new Set(this.service.importedMeshes);
     const context = this.createToolContext();
-    return await this.toolRegistry.execute(toolName, rawArgs, context);
+    const result = await this.toolRegistry.execute(toolName, rawArgs, context);
+    const createdNewMesh = this.service.importedMeshes.some(
+      (m) => !meshesBefore.has(m) && !m.isDisposed() && !this.service.isEditorHelper(m)
+    );
+    if (createdNewMesh && (this.service.selectedNodes.length > 0 || this.service.selectedMesh !== null)) {
+      this.service.selectNodes([]);
+    }
+    return result;
   }
 
   /* =========================================================================
@@ -2607,15 +2626,12 @@ ${executionRulesSection}`;
       };
     }
 
-    // 3. Check for ```javascript / ```js / ```ts / ```babylon code blocks that construct Babylon meshes/materials
-    const codeFenceRegex = /```(?:javascript|js|typescript|ts|babylon)\s*([\s\S]*?)```/gi;
+    // 3. Check for fenced JavaScript/TypeScript/Babylon (or untagged) code blocks that construct/edit Babylon meshes/materials
+    const codeFenceRegex = /```(?:(?:javascript|js|jsx|mjs|cjs|typescript|ts|babylon)\s+|[ \t]*\r?\n)([\s\S]*?)```/gi;
+    const codeMatchedRanges: Array<{ start: number; end: number }> = [];
     while ((match = codeFenceRegex.exec(content)) !== null) {
       const code = match[1].trim();
-      if (
-        /\b(?:MeshBuilder\.|new\s+(?:BABYLON\.)?(?:PBRMaterial|StandardMaterial|Mesh)|registerMesh\s*\(|ExtrudePolygon|CreateRibbon|CSG2?\b|createPBRMaterial\s*\(|createSDFMesh\s*\(|createTube\s*\(|createLoft\s*\(|createBeveledBox\s*\(|extrudeShape2D\s*\(|createLathe\s*\(|mirrorMesh\s*\(|mergeMeshes\s*\(|getHumanoidLandmarks\s*\(|booleanOp\s*\(|rigMesh\s*\(|subdSmooth\s*\(|solidifyMesh\s*\(|createWallWithOpenings\s*\(|placeRelative\s*\(|placeOnSurface\s*\(|groundMesh\s*\()/.test(
-          code
-        )
-      ) {
+      if (AIAgentService.BABYLON_SCRIPT_CODE_PATTERN.test(code)) {
         calls.push({
           name: 'modeler_execute_babylon_code',
           arguments: {
@@ -2623,6 +2639,7 @@ ${executionRulesSection}`;
             code,
           },
         });
+        codeMatchedRanges.push({ start: match.index, end: match.index + match[0].length });
       }
     }
 
@@ -2630,7 +2647,7 @@ ${executionRulesSection}`;
       return {
         calls,
         source: 'code',
-        cleanedText: content.trim(),
+        cleanedText: stripRanges(content, codeMatchedRanges),
       };
     }
 
@@ -2641,12 +2658,37 @@ ${executionRulesSection}`;
     };
   }
 
+  private buildConsecutiveTurnToolReminder(toolsSupported: boolean): string {
+    const enabledTools = this.getOpenAITools()
+      .map((t) => t?.function?.name)
+      .filter((n): n is string => typeof n === 'string' && n.length > 0);
+    if (enabledTools.length === 0) return '';
+
+    const hasExecuteCode = enabledTools.includes('modeler_execute_babylon_code');
+    const previewLimit = 8;
+    const listedTools =
+      enabledTools.length <= previewLimit
+        ? enabledTools.map((n) => `\`${n}\``).join(', ')
+        : `${enabledTools
+            .slice(0, previewLimit)
+            .map((n) => `\`${n}\``)
+            .join(', ')} (+${enabledTools.length - previewLimit} more)`;
+
+    const invocationRule = toolsSupported
+      ? hasExecuteCode
+        ? 'To add missing parts, fix defects, or modify the 3D scene, you MUST call `modeler_execute_babylon_code` (or another enabled `modeler_*` tool) via a tool call right now. Do NOT just write code in your text reply or describe edits without calling the tool.'
+        : 'To add missing parts, fix defects, or modify the 3D scene, you MUST invoke the appropriate enabled `modeler_*` tool via a tool call right now. Do NOT just describe changes or write code in your text reply without calling a tool.'
+      : 'Output a fenced ```javascript Babylon.js script block (or ```json `{"tool_calls":[...]}` block) right now so the Mesh Editor executes it in the 3D scene.';
+
+    return `\n\n[FOLLOW-UP TOOL REMINDER]\nActive 3D modeling tools in this turn: ${listedTools}.\n${invocationRule}`;
+  }
+
   private isPureInfoQuestion(promptText: string, hasImages: boolean): boolean {
     if (hasImages) return false;
     const trimmed = (promptText || '').trim();
     if (!trimmed) return false;
     const hasActionVerb =
-      /\b(create|build|make|generate|add|fix|improve|update|edit|modify|change|adjust|swap|flip|replace|remove|delete|move|rotate|scale|color|recolor|paint|texture|sculpt|smooth|rig|animate|mirror|extrude|carve|merge|separate|retopologize|unwrap|bake|refine|rebuild|repair|continue|proceed|execute|run|baue|erstelle|mache|verbessere|ändere|korrigiere|tausche|vertausche|bewege|drehe|skaliere|färbe|lösche|ersetze|repariere|weiter|mach\s+weiter)\b/i.test(
+      /\b(create|build|make|generate|add|fix|improve|update|edit|modify|change|adjust|swap|flip|replace|remove|delete|move|rotate|scale|color|recolor|paint|texture|sculpt|smooth|rig|animate|mirror|extrude|carve|merge|separate|retopologize|unwrap|bake|refine|rebuild|repair|continue|proceed|execute|run|missing|forgot|forgotten|include|attach|insert|extend|enlarge|shrink|align|reposition|rework|redo|invoke|call|apply|complete|finish|baue|erstelle|mache|verbessere|ändere|korrigiere|tausche|vertausche|bewege|drehe|skaliere|färbe|lösche|ersetze|repariere|weiter|mach\s+weiter|hinzufügen|füge|füg|ergänze|ergänzen|fehlt|fehlen|vergessen|anpassen|passe|umbauen|überarbeite|überarbeiten|erweitere|erweitern|vergrößere|verkleinere|verschiebe|verschieben|setze|zeichne|modelliere|rufe|führe|ausführen|aktualisiere|aktualisieren|behebe|beheben)\b/i.test(
         trimmed
       );
     if (hasActionVerb) return false;
@@ -2664,7 +2706,7 @@ ${executionRulesSection}`;
     if (/\b(cannot|can't|unable to|not supported|don't have access|impossible to)\b/i.test(trimmed)) {
       return false;
     }
-    return /\b(i['’]?ll\s+(?!be\s+here\b|let\s+you\s+know\b)|i\s+will\s+(?:now\s+)?(?:build|create|fix|update|modify|rebuild|replace|swap|adjust|improve|edit|run|execute|call|inspect|generate|make|rig|re-?rig|correct|mirror|place|add|remove)|let\s+me\s+(?!know\b)|let['’]?s\s+(?:now\s+)?(?:build|create|fix|update|modify|rebuild|replace|swap|adjust|improve|edit|run|execute)|i\s+(?:am|'m|’m)\s+going\s+to\s+|next[, ]+i['’]?(?:ll|\s+will)|now\s+i['’]?(?:ll|\s+will)|first[, ]+i['’]?(?:ll|\s+will)|i\s+need\s+to\s+(?:fix|update|rebuild|replace|swap|adjust|modify|call|run|execute)|here\s+(?:is|'s)\s+the\s+plan|modeler_execute_babylon_code|execute_babylon_code|execute\s+code|run\s+the\s+script|call\s+the\s+tool|ich\s+werde\s+(?:jetzt\s+)?|lass\s+mich\s+|als\s+nächstes\s+|ich\s+(?:passe|korrigiere|baue|ersetze|tausche|verbessere)\s+jetzt)\b/i.test(
+    return /\b(i['’]?ll\s+(?!be\s+here\b|let\s+you\s+know\b)|i\s+will\s+(?:now\s+)?(?:build|create|fix|update|modify|rebuild|replace|swap|adjust|improve|edit|run|execute|call|inspect|generate|make|rig|re-?rig|correct|mirror|place|add|remove)|let\s+me\s+(?!know\b)|let['’]?s\s+(?:now\s+)?(?:build|create|fix|update|modify|rebuild|replace|swap|adjust|improve|edit|run|execute)|i\s+(?:am|'m|’m)\s+going\s+to\s+|next[, ]+i['’]?(?:ll|\s+will)|now\s+i['’]?(?:ll|\s+will)|first[, ]+i['’]?(?:ll|\s+will)|i\s+need\s+to\s+(?:fix|update|rebuild|replace|swap|adjust|modify|call|run|execute)|here\s+(?:is|'s)\s+(?:the\s+)?(?:plan|updated\s+(?:code|script)|corrected\s+(?:code|script)|revised\s+(?:code|script)|new\s+(?:code|script)|fixed\s+(?:code|script)|babylon(?:\.js)?\s+(?:code|script))|hier\s+ist\s+(?:der|das)\s+(?:aktualisierte|korrigierte|neue|angepasste|geänderte|verbesserte|vollständige)\s+(?:code|skript|script)|(?:paste|run|execute)\s+this\s+(?:code|script)|führe\s+diesen\s+code\s+aus|modeler_execute_babylon_code|execute_babylon_code|execute\s+code|run\s+the\s+script|call\s+the\s+tool|ich\s+werde\s+(?:jetzt\s+)?|lass\s+mich\s+|als\s+nächstes\s+|ich\s+(?:passe|korrigiere|baue|ersetze|tausche|verbessere)\s+jetzt)\b/i.test(
       trimmed
     );
   }
@@ -2732,6 +2774,20 @@ ${executionRulesSection}`;
     const enableZFightingCheck =
       options.checkZFighting !== undefined ? options.checkZFighting : this.getEffectiveCheckZFighting();
 
+    // Include up to last 6 conversational turns for context, attaching the most recent
+    // successful Babylon script code so follow-up turns can perform parametric edits cleanly.
+    const recentHistory = this.chatHistory.slice(-7, -1);
+    const hasPriorToolTurns = recentHistory.some(
+      (msg) => msg.role === 'assistant' && Array.isArray(msg.toolSteps) && msg.toolSteps.length > 0
+    );
+    const hasPriorCodeInHistory = recentHistory.some(
+      (msg) => msg.role === 'assistant' && typeof msg.content === 'string' && /```[\s\S]*?```/.test(msg.content)
+    );
+    const isConsecutiveActionTurn =
+      recentHistory.length > 0 &&
+      (hasPriorToolTurns || hasPriorCodeInHistory || meshesBeforeRun.size > 0) &&
+      !this.isPureInfoQuestion(rawPrompt, images.length > 0);
+
     // Build OpenAI messages payload
     const apiMessages: any[] = [
       {
@@ -2742,13 +2798,11 @@ ${executionRulesSection}`;
           sceneMeshCount: meshesBeforeRun.size,
           checkZFighting: enableZFightingCheck,
           mode,
+          isFollowUpTurn: recentHistory.length > 0,
         }),
       },
     ];
 
-    // Include up to last 6 conversational turns for context, attaching the most recent
-    // successful Babylon script code so follow-up turns can perform parametric edits cleanly.
-    const recentHistory = this.chatHistory.slice(-7, -1);
     const MAX_PREV_SCRIPT_CHARS = 24000;
     let latestScriptMsgIndex = -1;
     let latestScriptBlock = '';
@@ -2783,7 +2837,7 @@ ${executionRulesSection}`;
           if (runId) metaParts.push(`runId: ${runId}`);
           if (createdNames.length > 0) metaParts.push(`created meshes: ${createdNames.join(', ')}`);
           latestScriptMsgIndex = idx;
-          latestScriptBlock = `\n\n[Previous Script-First Code${metaParts.length > 0 ? ` (${metaParts.join('; ')})` : ''}]\n\`\`\`javascript\n${clippedCode}\n\`\`\``;
+          latestScriptBlock = `\n\n[Previous Script-First Code — executed via \`modeler_execute_babylon_code\` tool call${metaParts.length > 0 ? ` (${metaParts.join('; ')})` : ''}; reference only — call \`modeler_execute_babylon_code\` to execute updates, do not print code in chat]\n\`\`\`javascript\n${clippedCode}\n\`\`\``;
           break;
         }
       }
@@ -2795,10 +2849,25 @@ ${executionRulesSection}`;
       if (h.role === 'user') {
         apiMessages.push({ role: 'user', content: h.content });
       } else if (h.role === 'assistant') {
-        const content = idx === latestScriptMsgIndex ? `${h.content}${latestScriptBlock}` : h.content;
+        const executedToolNames =
+          Array.isArray(h.toolSteps) && h.toolSteps.length > 0
+            ? Array.from(new Set(h.toolSteps.filter((st) => !st.isError && st.toolName).map((st) => st.toolName)))
+            : [];
+        const toolSummaryNote =
+          executedToolNames.length > 0 && idx !== latestScriptMsgIndex
+            ? `\n\n[Executed tool calls: ${executedToolNames.join(', ')}]`
+            : '';
+        const content =
+          idx === latestScriptMsgIndex
+            ? `${h.content}${latestScriptBlock}`
+            : `${h.content}${toolSummaryNote}`;
         apiMessages.push({ role: 'assistant', content });
       }
     }
+
+    const consecutiveToolReminder = isConsecutiveActionTurn
+      ? this.buildConsecutiveTurnToolReminder(true)
+      : '';
 
     // Current user message (multimodal if images are attached)
     if (images.length > 0) {
@@ -2808,7 +2877,8 @@ ${executionRulesSection}`;
       const defaultImagePrompt =
         'Analyze this reference image and recreate the corresponding 3D model in detail using the Babylon.js Modeler tools in the scene.';
       const imageTextPrompt =
-        prompt || (promptSuffix ? `${defaultImagePrompt}\n\n${promptSuffix}` : defaultImagePrompt);
+        (prompt || (promptSuffix ? `${defaultImagePrompt}\n\n${promptSuffix}` : defaultImagePrompt)) +
+        consecutiveToolReminder;
       const contentParts: any[] = [
         {
           type: 'text',
@@ -2828,7 +2898,7 @@ ${executionRulesSection}`;
     } else {
       apiMessages.push({
         role: 'user',
-        content: prompt,
+        content: `${prompt}${consecutiveToolReminder}`,
       });
     }
 
@@ -3049,13 +3119,17 @@ ${executionRulesSection}`;
         if (fallback.calls.length === 0 && fallback.unwrappedContent !== undefined) {
           finalAssistantText = fallback.unwrappedContent;
         }
+        const hasSuccessfulMutationBeforeFallback = executedSteps.some(
+          (s) => !s.isError && !READ_ONLY_TOOLS.has(s.toolName)
+        );
         const canExecuteFallback =
-          fallback.calls.length > 0 && (fallback.source === 'json' || executedSteps.length === 0);
+          fallback.calls.length > 0 &&
+          (fallback.source === 'json' || !hasSuccessfulMutationBeforeFallback);
 
         if (canExecuteFallback) {
           const fallbackSignature = JSON.stringify(fallback.calls);
-          if (fallback.source === 'json') {
-            // Never leak raw {"tool_calls": [...]} JSON into the final user-facing chat response
+          if (fallback.source === 'json' || fallback.source === 'code') {
+            // Never leak raw {"tool_calls": [...]} JSON or executed code blocks into the final chat response
             finalAssistantText = fallback.cleanedText;
           }
 
@@ -3064,7 +3138,7 @@ ${executionRulesSection}`;
           }
           seenFallbackSignatures.add(fallbackSignature);
 
-          const fallbackResults: Array<{ name: string; result: string }> = [];
+          const fallbackResults: Array<{ name: string; result: string; isError: boolean }> = [];
           for (const fc of fallback.calls) {
             if (options.signal?.aborted) {
               throw new Error('Generation cancelled by user.');
@@ -3088,7 +3162,7 @@ ${executionRulesSection}`;
               durationMs: Date.now() - startTime,
             };
             executedSteps.push(step);
-            fallbackResults.push({ name: fc.name, result: toolResultStr });
+            fallbackResults.push({ name: fc.name, result: toolResultStr, isError });
             options.onStep?.(step);
           }
 
@@ -3099,18 +3173,23 @@ ${executionRulesSection}`;
             finalAssistantText = '';
           }
 
-          // For structured JSON tool_calls emitted as plain text, feed execution results back
-          // so multi-turn modeling can continue cleanly on the next iteration.
-          if (fallback.source === 'json' && iteration + 1 < maxIterations) {
+          // Feed execution results back for structured JSON tool_calls OR if a fallback code block threw an error
+          // so the model can self-correct and invoke `modeler_execute_babylon_code`.
+          const fallbackHadError = fallbackResults.some((r) => r.isError);
+          if ((fallback.source === 'json' || fallbackHadError) && iteration + 1 < maxIterations) {
             apiMessages.push({
               role: 'assistant',
               content: assistantContent,
             });
             apiMessages.push({
               role: 'user',
-              content: `[TOOL EXECUTION RESULTS]\n${fallbackResults
-                .map((r) => `- ${r.name}: ${r.result}`)
-                .join('\n')}\n\nAll ${fallbackResults.length} tool call(s) above have been executed in the 3D scene. Continue with any remaining modeling steps, or reply with a concise plain-text summary (with no raw JSON tool_calls) if the 3D model is complete.`,
+              content: fallbackHadError
+                ? `[TOOL EXECUTION ERROR]\n${fallbackResults
+                    .map((r) => `- ${r.name}: ${r.result}`)
+                    .join('\n')}\n\nFix the error above and invoke \`modeler_execute_babylon_code\` directly via a tool call so the 3D scene is updated cleanly.`
+                : `[TOOL EXECUTION RESULTS]\n${fallbackResults
+                    .map((r) => `- ${r.name}: ${r.result}`)
+                    .join('\n')}\n\nAll ${fallbackResults.length} tool call(s) above have been executed in the 3D scene. Continue with any remaining modeling steps, or reply with a concise plain-text summary (with no raw JSON tool_calls) if the 3D model is complete.`,
             });
             continue;
           }
@@ -3136,8 +3215,8 @@ ${executionRulesSection}`;
           continue;
         }
 
-        // Auto-recover when the model thinks/plans or runs only a read-only/failed step
-        // and stops without calling any mutating modeling tool (e.g. forgetting execute_code).
+        // Auto-recover when the model thinks/plans, outputs unexecuted code, or runs only a read-only/failed step
+        // and stops without calling any mutating modeling tool (e.g. forgetting modeler_execute_babylon_code).
         const hadReasoning = Boolean(
           (message as any).reasoning_content ||
             (message as any).reasoning ||
@@ -3150,6 +3229,7 @@ ${executionRulesSection}`;
         const lastStepFailed =
           executedSteps.length > 0 && !!executedSteps[executedSteps.length - 1].isError;
         const pureInfoQuery = this.isPureInfoQuestion(rawPrompt, images.length > 0);
+        const hasUnexecutedFencedCode = isConsecutiveActionTurn && /```[\s\S]*?```/.test(trimmedAssistant);
         const shouldNudgeMissingTool =
           !canExecuteFallback &&
           !hasSuccessfulMutation &&
@@ -3159,6 +3239,7 @@ ${executionRulesSection}`;
           (trimmedAssistant.length === 0 ||
             hadReasoning ||
             executedSteps.length > 0 ||
+            hasUnexecutedFencedCode ||
             this.looksLikeUnfinishedIntentOrPlan(trimmedAssistant));
 
         if (shouldNudgeMissingTool) {
@@ -3170,17 +3251,25 @@ ${executionRulesSection}`;
               content: assistantContent,
             });
           }
+          const activeToolNames = this.getOpenAITools()
+            .map((t) => t?.function?.name)
+            .filter((n): n is string => typeof n === 'string' && n.length > 0)
+            .slice(0, 8)
+            .map((n) => `\`${n}\``)
+            .join(', ');
           const toolActionInstruction = toolsSupported
-            ? 'Immediately invoke `modeler_execute_babylon_code` (or the appropriate enabled `modeler_*` tool) RIGHT NOW to apply the requested 3D build/fix in the scene.'
+            ? `Immediately invoke \`modeler_execute_babylon_code\` (or another active enabled tool: ${activeToolNames || '`modeler_execute_babylon_code`'}) via a tool call RIGHT NOW to apply the requested 3D build/fix in the scene.`
             : 'Immediately output a fenced ```javascript Babylon.js script block (or ```json `{"tool_calls":[...]}` block) RIGHT NOW so the editor executes it in the 3D scene.';
           const reasonNote = lastStepFailed
             ? 'The previous tool execution returned an error, and no successful scene change has been applied yet. Fix the error and re-execute the tool.'
             : executedSteps.length > 0
               ? 'You only ran a read-only inspection step so far and have NOT applied any 3D scene change yet.'
-              : 'You thought/planned without calling any modeling tool yet — nothing in the 3D scene has changed.';
+              : hasUnexecutedFencedCode
+                ? 'You wrote code in chat text instead of calling `modeler_execute_babylon_code` — nothing in the 3D scene has changed yet.'
+                : 'You thought/planned without calling any modeling tool yet — nothing in the 3D scene has changed.';
           apiMessages.push({
             role: 'user',
-            content: `[ACTION REQUIRED — NO SCENE CHANGE EXECUTED YET]\n${reasonNote}\nDo NOT just explain or narrate what you plan to do. ${toolActionInstruction}`,
+            content: `[ACTION REQUIRED — NO SCENE CHANGE EXECUTED YET]\n${reasonNote}\nDo NOT just explain, narrate, or paste code in chat text. ${toolActionInstruction}`,
           });
           continue;
         }
@@ -3310,7 +3399,7 @@ Fix EVERY issue listed above NOW using the appropriate \`modeler_*\` tools:
       const newlyCreatedMeshes = Array.from(meshesAfterRun).filter((m) => !meshesBeforeRun.has(m));
 
       if (newlyCreatedMeshes.length > 0) {
-        this.service.selectNodes(newlyCreatedMeshes);
+        this.service.selectNodes([]);
         this.service.focusOnAll();
       }
 
@@ -3457,7 +3546,7 @@ Fix EVERY issue listed above NOW using the appropriate \`modeler_*\` tools:
             m.setEnabled(state.enabled);
           }
         }
-        this.service.selectNodes(newlyCreatedMeshes);
+        this.service.selectNodes([]);
         this.service.events.onSceneModified?.();
       },
     });

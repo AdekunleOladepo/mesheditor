@@ -98,6 +98,7 @@ export interface MeshEditorServiceEvents {
   onStatusChanged?: (text: string, isBusy?: boolean) => void;
   onToast?: (message: string, type: 'info' | 'success' | 'warning' | 'error') => void;
   onModelLoaded?: (filename: string) => void;
+  onRecentSourceLoaded?: (info: { name: string; files?: File[]; url?: string }) => void;
   onTexturesChanged?: () => void;
   onStatsUpdated?: (meshCount: number, polyCount: number) => void;
   onFaceSelected?: (faceId: number | null, isQuad?: boolean) => void;
