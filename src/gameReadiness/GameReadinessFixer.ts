@@ -1,5 +1,6 @@
 import { Material, Matrix, Mesh, MultiMaterial, Vector3, VertexBuffer, VertexData } from '@babylonjs/core';
 import { ModelCompressor } from '../compression/ModelCompressor';
+import { normalizeMeshesForMerge } from '../geometry/vertexAttributeUtils';
 import type { MeshEditorService } from '../MeshEditorService';
 import {
   AutoFixExecutionResult,
@@ -235,6 +236,7 @@ export async function applyGameReadinessAutoFix(
         for (const m of list) {
           m.computeWorldMatrix(true);
         }
+        normalizeMeshesForMerge(list, { ensureNormals: true });
         const merged = Mesh.MergeMeshes(list, true, true, undefined, false, false);
         if (merged) {
           merged.name = `${(mat.name || 'Merged').replace(/[^a-zA-Z0-9_-]+/g, '_')}_Batched`;

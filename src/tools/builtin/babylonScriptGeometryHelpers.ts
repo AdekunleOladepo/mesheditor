@@ -26,6 +26,7 @@ import {
   TaperedSweepStationInput,
 } from '../../geometry/organicGeometry';
 import { createRoundedBoxMesh } from '../../geometry/roundedBox';
+import { normalizeMeshesForMerge } from '../../geometry/vertexAttributeUtils';
 import {
   computeTessellationCaps,
   getPolygonBudgetPolicy,
@@ -488,6 +489,16 @@ export function createScriptGeometryHelpers(
   const warnNullResult = (fnName: string, name?: string) => {
     warn?.(`${fnName}(${name ? `"${name}"` : ''}) returned null (mesh creation failed).`);
   };
+  const isHelperMesh = (m: any): boolean =>
+    !!m && (context.service.isEditorHelper(m) || context.service.isGizmoMesh(m));
+  const isHelperMeshName = (name?: string): boolean => {
+    if (!name || typeof name !== 'string') return false;
+    const trimmed = name.trim();
+    if (!trimmed) return false;
+    if (context.findMeshByNameOrId(trimmed)) return false;
+    const raw = context.scene.getMeshByName(trimmed);
+    return !!(raw && isHelperMesh(raw)) || context.service.isEditorHelper({ name: trimmed });
+  };
   const resolveToolCreatedMesh = (parsed: any, fallbackName: string): Mesh | null => {
     const candidateNames = [parsed?.meshName, parsed?.resultMeshName, parsed?.name, fallbackName].filter(
       (n): n is string => typeof n === 'string' && n.trim().length > 0
@@ -554,6 +565,7 @@ export function createScriptGeometryHelpers(
       warnNullMesh('bevelMesh');
       return mesh;
     }
+    if (isHelperMesh(mesh)) return mesh;
     const validatedObj =
       typeof widthOrOpts === 'object' && widthOrOpts !== null
         ? validateOptions('bevelMesh', widthOrOpts, BEVEL_MESH_KEYS, BEVEL_MESH_ALIASES, warn)
@@ -582,6 +594,7 @@ export function createScriptGeometryHelpers(
       warnNullMesh('groundMesh');
       return m;
     }
+    if (isHelperMesh(m)) return m;
     m.refreshBoundingInfo({});
     m.computeWorldMatrix(true);
     m.getBoundingInfo()?.update(m.getWorldMatrix());
@@ -723,7 +736,8 @@ export function createScriptGeometryHelpers(
     opts: { multiMaterial?: boolean; disposeSource?: boolean } = {}
   ): Mesh | null => {
     const valid = (Array.isArray(meshes) ? meshes : []).filter(
-      (m): m is Mesh => !!m && m instanceof Mesh && !m.isDisposed() && m.getTotalVertices() > 0
+      (m): m is Mesh =>
+        !!m && m instanceof Mesh && !m.isDisposed() && !isHelperMesh(m) && m.getTotalVertices() > 0
     );
     if (valid.length === 0) {
       warnNullResult('mergeMeshes', name);
@@ -734,33 +748,14 @@ export function createScriptGeometryHelpers(
       return registerMesh(valid[0]);
     }
 
-    const anyHasUV = valid.some((m) => !!m.getVerticesData(VertexBuffer.UVKind));
-    const anyHasColors = valid.some((m) => !!m.getVerticesData(VertexBuffer.ColorKind));
     const uniqueMats = new Set(valid.map((m) => m.material || null));
     const useMultiMat = opts.multiMaterial !== undefined ? opts.multiMaterial : uniqueMats.size > 1;
     const disposeSource = opts.disposeSource !== false;
 
     for (const m of valid) {
       m.computeWorldMatrix(true);
-      const vertCount = m.getTotalVertices();
-      if (!m.getVerticesData(VertexBuffer.NormalKind)) {
-        const pos = m.getVerticesData(VertexBuffer.PositionKind);
-        const idx = m.getIndices();
-        if (pos && idx) {
-          const normals: number[] = [];
-          VertexData.ComputeNormals(pos, idx, normals);
-          m.setVerticesData(VertexBuffer.NormalKind, normals);
-        }
-      }
-      if (anyHasUV && !m.getVerticesData(VertexBuffer.UVKind)) {
-        m.setVerticesData(VertexBuffer.UVKind, new Float32Array(vertCount * 2));
-      }
-      if (anyHasColors && !m.getVerticesData(VertexBuffer.ColorKind)) {
-        const white = new Float32Array(vertCount * 4);
-        white.fill(1);
-        m.setVerticesData(VertexBuffer.ColorKind, white);
-      }
     }
+    normalizeMeshesForMerge(valid, { ensureNormals: true });
 
     const merged = Mesh.MergeMeshes(valid, disposeSource, true, undefined, false, useMultiMat);
     if (!merged) {
@@ -781,6 +776,7 @@ export function createScriptGeometryHelpers(
       warnNullMesh('mirrorMesh');
       return null;
     }
+    if (isHelperMesh(m)) return null;
     const ax = axis.toLowerCase();
     const opts: { name?: string; merge?: boolean; disposeOriginal?: boolean } =
       typeof newNameOrOpts === 'object' && newNameOrOpts !== null
@@ -1797,6 +1793,7 @@ export function createScriptGeometryHelpers(
       warnNullMesh('subdivideMesh');
       return mesh;
     }
+    if (isHelperMesh(mesh)) return mesh;
     const iters = Math.max(1, Math.min(3, Math.round(iterations) || 1));
     for (let i = 0; i < iters; i++) {
       context.service.subdivideMesh(mesh);
@@ -1811,6 +1808,35 @@ export function createScriptGeometryHelpers(
   ): Promise<any> => {
     const registry = context.aiAgent?.toolRegistry;
     if (!registry) return null;
+    helperOpts.registerPendingMeshes?.();
+    if (lowPolyMesh instanceof Mesh) {
+      if (lowPolyMesh.isDisposed()) {
+        warnNullMesh('bakeTextures', 'lowPolyMesh');
+        return null;
+      }
+      if (isHelperMesh(lowPolyMesh)) {
+        warn?.(`bakeTextures() skipped internal editor helper mesh "${lowPolyMesh.name}".`);
+        return { status: 'skipped', reason: 'editor_helper', meshName: lowPolyMesh.name };
+      }
+      registerMesh(lowPolyMesh);
+    } else if (typeof lowPolyMesh === 'string' && isHelperMeshName(lowPolyMesh)) {
+      warn?.(`bakeTextures() skipped internal editor helper mesh "${lowPolyMesh}".`);
+      return { status: 'skipped', reason: 'editor_helper', meshName: lowPolyMesh };
+    }
+    if (highPolyMesh instanceof Mesh) {
+      if (highPolyMesh.isDisposed()) {
+        warnNullMesh('bakeTextures', 'highPolyMesh');
+        return null;
+      }
+      if (isHelperMesh(highPolyMesh)) {
+        warn?.(`bakeTextures() skipped internal editor helper mesh "${highPolyMesh.name}".`);
+        return { status: 'skipped', reason: 'editor_helper', meshName: highPolyMesh.name };
+      }
+      registerMesh(highPolyMesh);
+    } else if (typeof highPolyMesh === 'string' && isHelperMeshName(highPolyMesh)) {
+      warn?.(`bakeTextures() skipped internal editor helper mesh "${highPolyMesh}".`);
+      return { status: 'skipped', reason: 'editor_helper', meshName: highPolyMesh };
+    }
     const lowName = typeof lowPolyMesh === 'string' ? lowPolyMesh : lowPolyMesh?.name;
     const highName = typeof highPolyMesh === 'string' ? highPolyMesh : highPolyMesh?.name;
     const resStr = await registry.execute(
@@ -1826,6 +1852,7 @@ export function createScriptGeometryHelpers(
       warnNullMesh('separateMesh');
       return [];
     }
+    if (isHelperMesh(mesh)) return [];
     const before = new Set(context.service.importedMeshes);
     context.service.selectMesh(mesh);
     if (mode === 'submeshes') {
@@ -1838,11 +1865,13 @@ export function createScriptGeometryHelpers(
 
   const getMesh = (nameOrId: string): Mesh | null => {
     if (!nameOrId) return null;
-    return (
-      context.findMeshByNameOrId(nameOrId) ||
-      (context.scene.getMeshByName(nameOrId) as Mesh | null) ||
-      null
-    );
+    const found = context.findMeshByNameOrId(nameOrId);
+    if (found) return found;
+    const sceneMatch = context.scene.getMeshByName(nameOrId) as Mesh | null;
+    if (sceneMatch && !sceneMatch.isDisposed() && !isHelperMesh(sceneMatch)) {
+      return sceneMatch;
+    }
+    return null;
   };
 
   const getBounds = (mesh: Mesh | string): {
@@ -2025,6 +2054,7 @@ export function createScriptGeometryHelpers(
       warnNullMesh('subdSmooth');
       return mesh;
     }
+    if (isHelperMesh(mesh)) return mesh;
     const iters = Math.max(1, Math.min(3, Math.round(iterations) || 1));
     context.service.subDSmoothMeshOrFacet(iters, mesh);
     return mesh;
@@ -2035,6 +2065,7 @@ export function createScriptGeometryHelpers(
       warnNullMesh('solidifyMesh');
       return mesh;
     }
+    if (isHelperMesh(mesh)) return mesh;
     const signedThickness = flip ? -Math.abs(thickness) : thickness;
     context.service.solidifyMeshOrFacet(signedThickness, false, mesh);
     return mesh;
@@ -2135,6 +2166,30 @@ export function createScriptGeometryHelpers(
   ): Promise<any> => {
     const registry = context.aiAgent?.toolRegistry;
     if (!registry) return null;
+    if (!targetMesh) {
+      warnNullMesh('retopologizeMesh');
+      return null;
+    }
+    if (targetMesh instanceof Mesh) {
+      if (targetMesh.isDisposed()) {
+        warnNullMesh('retopologizeMesh');
+        return null;
+      }
+      if (isHelperMesh(targetMesh)) {
+        warn?.(`retopologizeMesh() skipped internal editor helper mesh "${targetMesh.name}".`);
+        return { status: 'skipped', reason: 'editor_helper', meshName: targetMesh.name };
+      }
+      registerMesh(targetMesh);
+    } else if (typeof targetMesh === 'string') {
+      helperOpts.registerPendingMeshes?.();
+      if (isHelperMeshName(targetMesh)) {
+        warn?.(`retopologizeMesh() skipped internal editor helper mesh "${targetMesh}".`);
+        return { status: 'skipped', reason: 'editor_helper', meshName: targetMesh };
+      }
+    }
+    if (opts.targetHighPolyMeshName) {
+      helperOpts.registerPendingMeshes?.();
+    }
     const meshObj = typeof targetMesh === 'string' ? getMesh(targetMesh) : targetMesh;
     const meshName = typeof targetMesh === 'string' ? targetMesh : targetMesh?.name;
     let targetFaces = opts.targetFaces ?? opts.targetTriangles;
@@ -2160,6 +2215,27 @@ export function createScriptGeometryHelpers(
   const uvUnwrap = async (targetMesh: Mesh | string, opts: Record<string, any> = {}): Promise<any> => {
     const registry = context.aiAgent?.toolRegistry;
     if (!registry) return null;
+    if (!targetMesh) {
+      warnNullMesh('uvUnwrap');
+      return null;
+    }
+    if (targetMesh instanceof Mesh) {
+      if (targetMesh.isDisposed()) {
+        warnNullMesh('uvUnwrap');
+        return null;
+      }
+      if (isHelperMesh(targetMesh)) {
+        warn?.(`uvUnwrap() skipped internal editor helper mesh "${targetMesh.name}".`);
+        return { status: 'skipped', reason: 'editor_helper', meshName: targetMesh.name };
+      }
+      registerMesh(targetMesh);
+    } else if (typeof targetMesh === 'string') {
+      helperOpts.registerPendingMeshes?.();
+      if (isHelperMeshName(targetMesh)) {
+        warn?.(`uvUnwrap() skipped internal editor helper mesh "${targetMesh}".`);
+        return { status: 'skipped', reason: 'editor_helper', meshName: targetMesh };
+      }
+    }
     const meshName = typeof targetMesh === 'string' ? targetMesh : targetMesh?.name;
     const resStr = await registry.execute(
       'modeler_uv_unwrap',
@@ -2191,8 +2267,11 @@ export function createScriptGeometryHelpers(
     if (Array.isArray(targetMesh)) {
       const resolved = targetMesh
         .map((item) => {
-          if (typeof item === 'string') return item.trim();
-          if (item instanceof Mesh && !item.isDisposed()) {
+          if (typeof item === 'string') {
+            const trimmed = item.trim();
+            return trimmed && !isHelperMeshName(trimmed) ? trimmed : '';
+          }
+          if (item instanceof Mesh && !item.isDisposed() && !isHelperMesh(item)) {
             registerMesh(item);
             return item.name;
           }
@@ -2206,11 +2285,19 @@ export function createScriptGeometryHelpers(
       primaryMeshName = resolved[0];
       explicitTargetNames = resolved;
     } else if (typeof targetMesh === 'string') {
+      if (isHelperMeshName(targetMesh)) {
+        warn?.(`rigMesh() skipped internal editor helper mesh "${targetMesh}".`);
+        return { status: 'skipped', reason: 'editor_helper', meshName: targetMesh };
+      }
       primaryMeshName = targetMesh;
     } else if (targetMesh instanceof Mesh) {
       if (targetMesh.isDisposed()) {
         warnNullMesh('rigMesh');
         return null;
+      }
+      if (isHelperMesh(targetMesh)) {
+        warn?.(`rigMesh() skipped internal editor helper mesh "${targetMesh.name}".`);
+        return { status: 'skipped', reason: 'editor_helper', meshName: targetMesh.name };
       }
       registerMesh(targetMesh);
       primaryMeshName = targetMesh.name;
@@ -2222,7 +2309,8 @@ export function createScriptGeometryHelpers(
       }
     } else if (targetMesh && typeof targetMesh.getChildMeshes === 'function') {
       const children = (targetMesh.getChildMeshes(false) || []).filter(
-        (m: any): m is Mesh => m instanceof Mesh && !m.isDisposed() && m.getTotalVertices() > 0
+        (m: any): m is Mesh =>
+          m instanceof Mesh && !m.isDisposed() && !isHelperMesh(m) && m.getTotalVertices() > 0
       );
       if (children.length === 0) {
         warnNullMesh('rigMesh', 'TransformNode children');
@@ -2264,6 +2352,7 @@ export function createScriptGeometryHelpers(
       warnNullMesh('deformMesh');
       return mesh;
     }
+    if (isHelperMesh(mesh)) return mesh;
     if (typeof fn !== 'function') return mesh;
     const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
     if (!positions) return mesh;
@@ -2970,6 +3059,7 @@ export function createScriptGeometryHelpers(
       warnNullMesh('autoUV');
       return m;
     }
+    if (isHelperMesh(m)) return m;
     {
       const existingUvs = m.getVerticesData(VertexBuffer.UVKind);
       const normals = m.getVerticesData(VertexBuffer.NormalKind);
@@ -3011,11 +3101,12 @@ export function createScriptGeometryHelpers(
 
   const getPolyCount = (mesh?: Mesh): number => {
     if (mesh && mesh instanceof Mesh && !mesh.isDisposed()) {
+      if (isHelperMesh(mesh)) return 0;
       return Math.floor(mesh.getTotalIndices() / 3);
     }
     let total = 0;
     for (const m of context.service.scene.meshes) {
-      if (m instanceof Mesh && !m.isDisposed() && !context.service.isEditorHelper(m)) {
+      if (m instanceof Mesh && !m.isDisposed() && !isHelperMesh(m)) {
         total += Math.floor(m.getTotalIndices() / 3);
       }
     }

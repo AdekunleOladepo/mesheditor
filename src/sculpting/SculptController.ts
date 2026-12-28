@@ -136,6 +136,7 @@ export class SculptController {
     this.cursorRing.material = ringMat;
     this.cursorRing.isPickable = false;
     this.cursorRing.isVisible = false;
+    (this.cursorRing as any).metadata = { isEditorHelper: true };
 
     // Symmetrical brush cursor disc (mirrored on X)
     this.symCursorRing = MeshBuilder.CreateDisc(
@@ -152,6 +153,7 @@ export class SculptController {
     this.symCursorRing.material = symMat;
     this.symCursorRing.isPickable = false;
     this.symCursorRing.isVisible = false;
+    (this.symCursorRing as any).metadata = { isEditorHelper: true };
   }
 
   /**

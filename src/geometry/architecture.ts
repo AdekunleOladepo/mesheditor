@@ -8,6 +8,7 @@ import {
 import * as earcutModule from 'earcut';
 const earcut: any = (earcutModule as any).default || earcutModule;
 import { createRoundedBoxMesh } from './roundedBox';
+import { normalizeMeshesForMerge } from './vertexAttributeUtils';
 
 export interface WallOpening {
   type?: 'rect' | 'arch' | 'round';
@@ -109,6 +110,9 @@ function makeUpdatableMerged(parts: Mesh[], name: string, scene: Scene): Mesh {
   }
   for (const p of valid) {
     p.computeWorldMatrix(true);
+  }
+  if (valid.length > 1) {
+    normalizeMeshesForMerge(valid, { ensureNormals: true });
   }
   const merged =
     valid.length === 1

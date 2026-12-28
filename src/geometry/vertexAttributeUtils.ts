@@ -1,4 +1,4 @@
-import { Mesh, VertexBuffer } from '@babylonjs/core';
+import { Mesh, VertexBuffer, VertexData } from '@babylonjs/core';
 
 export interface VertexBufferFormatSnapshot {
   type: number;
@@ -286,5 +286,161 @@ export function ensureVertexAttributesMatchPositions(
     }
 
     setVertexBufferData(mesh, kind, format, values, stride);
+  }
+}
+
+interface MergeAttributeSpec {
+  kind: string;
+  stride: number;
+}
+
+const MERGE_ATTRIBUTE_SPECS: readonly MergeAttributeSpec[] = [
+  { kind: VertexBuffer.NormalKind, stride: 3 },
+  { kind: VertexBuffer.TangentKind, stride: 4 },
+  { kind: VertexBuffer.UVKind, stride: 2 },
+  { kind: VertexBuffer.UV2Kind, stride: 2 },
+  { kind: VertexBuffer.UV3Kind, stride: 2 },
+  { kind: VertexBuffer.UV4Kind, stride: 2 },
+  { kind: VertexBuffer.UV5Kind, stride: 2 },
+  { kind: VertexBuffer.UV6Kind, stride: 2 },
+  { kind: VertexBuffer.ColorKind, stride: 4 },
+  { kind: VertexBuffer.MatricesIndicesKind, stride: 4 },
+  { kind: VertexBuffer.MatricesWeightsKind, stride: 4 },
+  { kind: VertexBuffer.MatricesIndicesExtraKind, stride: 4 },
+  { kind: VertexBuffer.MatricesWeightsExtraKind, stride: 4 },
+];
+
+function hasValidMergeAttribute(mesh: Mesh, kind: string, stride: number, vertexCount: number): boolean {
+  if (!mesh.isVerticesDataPresent(kind)) return false;
+  const data = mesh.getVerticesData(kind);
+  if (!data || data.length === 0) return false;
+  if (kind === VertexBuffer.ColorKind) {
+    const vbSize = mesh.getVertexBuffer(kind)?.getSize() ?? stride;
+    return (vbSize === 3 || vbSize === 4) && data.length === vertexCount * vbSize;
+  }
+  return data.length === vertexCount * stride;
+}
+
+function createDefaultMergeAttribute(
+  mesh: Mesh,
+  kind: string,
+  stride: number,
+  vertexCount: number,
+  positions: ArrayLike<number>
+): Float32Array {
+  if (kind === VertexBuffer.NormalKind) {
+    const indices = mesh.getIndices();
+    if (indices && indices.length > 0) {
+      const computed: number[] = [];
+      VertexData.ComputeNormals(positions, indices, computed);
+      if (computed.length === vertexCount * 3) {
+        return Float32Array.from(computed);
+      }
+    }
+    const normals = new Float32Array(vertexCount * 3);
+    for (let i = 1; i < normals.length; i += 3) {
+      normals[i] = 1;
+    }
+    return normals;
+  }
+
+  if (kind === VertexBuffer.TangentKind) {
+    const tangents = new Float32Array(vertexCount * 4);
+    for (let i = 0; i < tangents.length; i += 4) {
+      tangents[i] = 1;
+      tangents[i + 3] = 1;
+    }
+    return tangents;
+  }
+
+  if (kind === VertexBuffer.ColorKind) {
+    const colors = new Float32Array(vertexCount * 4);
+    colors.fill(1);
+    return colors;
+  }
+
+  if (kind === VertexBuffer.MatricesWeightsKind) {
+    const weights = new Float32Array(vertexCount * 4);
+    for (let i = 0; i < weights.length; i += 4) {
+      weights[i] = 1;
+    }
+    return weights;
+  }
+
+  return new Float32Array(vertexCount * stride);
+}
+
+/**
+ * Ensures all meshes passed to `Mesh.MergeMeshes` share the exact same set of
+ * vertex buffer attributes checked by Babylon's `VertexData.merge` so merging
+ * heterogeneous meshes (e.g. with/without UVs, tangents, vertex colors, UV2+,
+ * or skinning attributes) never fails with an attribute mismatch error.
+ */
+export function normalizeMeshesForMerge(
+  meshes: ReadonlyArray<Mesh | null | undefined>,
+  options: { ensureNormals?: boolean } = {}
+): void {
+  const valid: Array<{ mesh: Mesh; positions: ArrayLike<number>; vertexCount: number }> = [];
+  for (const mesh of meshes) {
+    if (!mesh || !(mesh instanceof Mesh) || mesh.isDisposed()) continue;
+    if (!mesh.isVerticesDataPresent(VertexBuffer.PositionKind)) continue;
+    const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
+    if (!positions || positions.length < 3 || positions.length % 3 !== 0) continue;
+    valid.push({ mesh, positions, vertexCount: positions.length / 3 });
+  }
+
+  if (valid.length === 0) return;
+  if (valid.length === 1 && !options.ensureNormals) return;
+
+  const validKindsPerMesh = valid.map(({ mesh, vertexCount }) => {
+    const kinds = new Set<string>();
+    for (const spec of MERGE_ATTRIBUTE_SPECS) {
+      if (hasValidMergeAttribute(mesh, spec.kind, spec.stride, vertexCount)) {
+        kinds.add(spec.kind);
+      }
+    }
+    return kinds;
+  });
+
+  const requiredKinds = new Set<string>();
+  if (options.ensureNormals) {
+    requiredKinds.add(VertexBuffer.NormalKind);
+  }
+  for (const kinds of validKindsPerMesh) {
+    for (const kind of kinds) {
+      requiredKinds.add(kind);
+    }
+  }
+
+  for (let i = 0; i < valid.length; i++) {
+    const { mesh, positions, vertexCount } = valid[i];
+    const present = validKindsPerMesh[i];
+    let madeUnique = false;
+    const ensureUniqueGeometry = () => {
+      if (!madeUnique && mesh.geometry && mesh.geometry.meshes.length > 1) {
+        mesh.makeGeometryUnique();
+        madeUnique = true;
+      }
+    };
+
+    for (const spec of MERGE_ATTRIBUTE_SPECS) {
+      if (requiredKinds.has(spec.kind)) {
+        if (!present.has(spec.kind)) {
+          ensureUniqueGeometry();
+          const data = createDefaultMergeAttribute(
+            mesh,
+            spec.kind,
+            spec.stride,
+            vertexCount,
+            positions
+          );
+          mesh.setVerticesData(spec.kind, data, false, spec.stride);
+        }
+      } else if (mesh.isVerticesDataPresent(spec.kind)) {
+        // Remove invalid/empty stale vertex buffer so VertexData.ExtractFromMesh won't trip on it.
+        ensureUniqueGeometry();
+        mesh.removeVerticesData(spec.kind);
+      }
+    }
   }
 }

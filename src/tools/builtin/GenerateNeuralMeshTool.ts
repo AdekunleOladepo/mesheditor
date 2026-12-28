@@ -11,6 +11,7 @@ import {
   VertexData,
 } from '@babylonjs/core';
 import { AbstractTool } from '../AbstractTool';
+import { normalizeMeshesForMerge } from '../../geometry/vertexAttributeUtils';
 import { ToolExecutionContext } from '../ToolExecutionContext';
 import {
   createDefaultNeural3DProviders,
@@ -439,6 +440,7 @@ export class GenerateNeuralMeshTool extends AbstractTool {
         finalMesh = validMeshes[0];
         finalMesh.name = meshName;
       } else {
+        normalizeMeshesForMerge(validMeshes);
         const merged = Mesh.MergeMeshes(validMeshes, true, true, undefined, false, true);
         if (!merged) {
           finalMesh = validMeshes[0];

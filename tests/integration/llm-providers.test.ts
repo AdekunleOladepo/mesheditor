@@ -804,7 +804,7 @@ describe('Multi-Protocol LLM Integrations & Settings UI Clarity', () => {
       // Change unified max output tokens & Anthropic caching checkbox
       const maxTokensInput = container.querySelector('#aiMaxTokensInput') as HTMLInputElement;
       const cachingCheck = container.querySelector('#aiAnthropicCachingCheck') as HTMLInputElement;
-      expect(maxTokensInput.value).toBe('16384');
+      expect(maxTokensInput.value).toBe('32768');
       maxTokensInput.value = '24576';
       maxTokensInput.dispatchEvent(new Event('change', { bubbles: true }));
       cachingCheck.checked = false;
@@ -1773,21 +1773,21 @@ describe('Multi-Protocol LLM Integrations & Settings UI Clarity', () => {
       }
     });
 
-    it('defaults Max Output Tokens to 16384 and maps it cleanly across every provider protocol with HTTP 400 fallback', async () => {
+    it('defaults Max Output Tokens to 32768 and maps it cleanly across every provider protocol with HTTP 400 fallback', async () => {
       const {
         buildProtocolChatPayload,
         DEFAULT_MAX_OUTPUT_TOKENS,
       } = await import('../../src/ai/LLMProviderAdapter');
 
-      expect(DEFAULT_MAX_OUTPUT_TOKENS).toBe(16384);
-      expect(service.aiAgent.getConfig().maxTokens).toBe(16384);
+      expect(DEFAULT_MAX_OUTPUT_TOKENS).toBe(32768);
+      expect(service.aiAgent.getConfig().maxTokens).toBe(32768);
 
       const sampleMessages = [
         { role: 'system', content: 'You are a 3D modeler.' },
         { role: 'user', content: 'Hello' },
       ];
 
-      // 1. Default 16384 mapped per protocol
+      // 1. Default 32768 mapped per protocol
       const openaiStd = buildProtocolChatPayload(
         { protocol: 'openai' },
         sampleMessages,
@@ -1795,7 +1795,7 @@ describe('Multi-Protocol LLM Integrations & Settings UI Clarity', () => {
         false,
         'gpt-4o'
       );
-      expect(openaiStd.max_tokens).toBe(16384);
+      expect(openaiStd.max_tokens).toBe(32768);
       expect(openaiStd.max_completion_tokens).toBeUndefined();
 
       const openaiReasoning = buildProtocolChatPayload(
@@ -1836,22 +1836,22 @@ describe('Multi-Protocol LLM Integrations & Settings UI Clarity', () => {
       expect(geminiPayload.generationConfig.maxOutputTokens).toBe(24576);
 
       const responsesPayload = buildProtocolChatPayload(
-        { protocol: 'openai_responses', maxTokens: 16384 },
+        { protocol: 'openai_responses', maxTokens: 32768 },
         sampleMessages,
         [],
         false,
         'gpt-4.1'
       );
-      expect(responsesPayload.max_output_tokens).toBe(16384);
+      expect(responsesPayload.max_output_tokens).toBe(32768);
 
       const ollamaPayload = buildProtocolChatPayload(
-        { protocol: 'ollama_native', maxTokens: 16384 },
+        { protocol: 'ollama_native', maxTokens: 32768 },
         sampleMessages,
         [],
         false,
         'qwen2.5-coder:14b'
       );
-      expect(ollamaPayload.options.num_predict).toBe(16384);
+      expect(ollamaPayload.options.num_predict).toBe(32768);
 
       // 2. Automatic HTTP 400 retry from max_tokens -> max_completion_tokens and caching
       service.aiAgent.saveConfig({
@@ -1859,7 +1859,7 @@ describe('Multi-Protocol LLM Integrations & Settings UI Clarity', () => {
         baseUrl: 'https://api.openai.com/v1',
         apiKey: 'sk-test',
         model: 'custom-future-model',
-        maxTokens: 16384,
+        maxTokens: 32768,
       });
 
       const sentBodies: any[] = [];
@@ -1891,15 +1891,15 @@ describe('Multi-Protocol LLM Integrations & Settings UI Clarity', () => {
       const r1 = await service.aiAgent.runPrompt({ prompt: 'Hello', checkZFighting: false });
       expect(r1.content).toBe('OK');
       expect(sentBodies.length).toBe(2);
-      expect(sentBodies[0].max_tokens).toBe(16384);
+      expect(sentBodies[0].max_tokens).toBe(32768);
       expect(sentBodies[1].max_tokens).toBeUndefined();
-      expect(sentBodies[1].max_completion_tokens).toBe(16384);
+      expect(sentBodies[1].max_completion_tokens).toBe(32768);
 
       // Next request immediately uses cached max_completion_tokens on the first try
       await service.aiAgent.runPrompt({ prompt: 'Hello again', checkZFighting: false });
       expect(sentBodies.length).toBe(3);
       expect(sentBodies[2].max_tokens).toBeUndefined();
-      expect(sentBodies[2].max_completion_tokens).toBe(16384);
+      expect(sentBodies[2].max_completion_tokens).toBe(32768);
     });
   });
 });

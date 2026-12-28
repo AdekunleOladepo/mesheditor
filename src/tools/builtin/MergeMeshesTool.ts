@@ -1,4 +1,5 @@
 import { Mesh } from '@babylonjs/core';
+import { normalizeMeshesForMerge } from '../../geometry/vertexAttributeUtils';
 import { AbstractTool } from '../AbstractTool';
 import { ToolExecutionContext } from '../ToolExecutionContext';
 
@@ -44,6 +45,7 @@ export class MergeMeshesTool extends AbstractTool {
     for (const m of meshesToMerge) {
       m.computeWorldMatrix(true);
     }
+    normalizeMeshesForMerge(meshesToMerge, { ensureNormals: true });
 
     const merged = Mesh.MergeMeshes(meshesToMerge, disposeSources, true, undefined, true, true);
     if (!merged) {

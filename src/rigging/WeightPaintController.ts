@@ -111,7 +111,6 @@ export class WeightPaintController {
   constructor(service: MeshEditorService) {
     this.service = service;
     this.scene = service.scene;
-    this.initCursor();
     this.initPointerHandling();
   }
 

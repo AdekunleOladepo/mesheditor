@@ -37,6 +37,7 @@ const earcut: any = (earcutModule as any).default || earcutModule;
 import { AbstractTool } from '../AbstractTool';
 import { ToolExecutionContext } from '../ToolExecutionContext';
 import { isGaussianSplatMesh } from '../../splatting/GaussianSplatUtils';
+import { normalizeMeshesForMerge } from '../../geometry/vertexAttributeUtils';
 import { createScriptPbrHelpers } from './babylonScriptPbrHelpers';
 import { createScriptGeometryHelpers } from './babylonScriptGeometryHelpers';
 import { parseColorToHex } from './babylonScriptValidation';
@@ -269,7 +270,13 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
     };
 
     const registerMesh = (m: Mesh) => {
-      if (m && m instanceof Mesh && !m.isDisposed()) {
+      if (
+        m &&
+        m instanceof Mesh &&
+        !m.isDisposed() &&
+        !context.service.isEditorHelper(m) &&
+        !context.service.isGizmoMesh(m)
+      ) {
         context.registerCreatedMesh(m);
         explicitlyRegistered.push(m);
       }
@@ -767,9 +774,87 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
       },
     });
 
+    const SafeMesh = new Proxy(Mesh, {
+      get(target, prop, receiver) {
+        const orig = Reflect.get(target, prop, receiver);
+        if (
+          (prop === 'MergeMeshes' || prop === 'MergeMeshesAsync') &&
+          typeof orig === 'function'
+        ) {
+          return (...mergeArgs: any[]) => {
+            const meshesArg = mergeArgs[0];
+            if (Array.isArray(meshesArg)) {
+              const validMeshes = meshesArg.filter(
+                (m): m is Mesh =>
+                  !!m &&
+                  m instanceof Mesh &&
+                  !m.isDisposed() &&
+                  m.getTotalVertices() > 0 &&
+                  m.isVerticesDataPresent(VertexBuffer.PositionKind)
+              );
+              if (validMeshes.length > 1) {
+                for (const m of validMeshes) {
+                  m.computeWorldMatrix(true);
+                }
+                normalizeMeshesForMerge(validMeshes);
+              }
+            }
+            return Reflect.apply(orig, target, mergeArgs);
+          };
+        }
+        return typeof orig === 'function' ? orig.bind(target) : orig;
+      },
+    });
+
+    const wrapVertexDataForSafeMerge = <T>(vd: T): T => {
+      if (vd instanceof VertexData && !(vd as any).__safeMergeWrapped) {
+        const origMerge = vd.merge.bind(vd);
+        Object.defineProperty(vd, '__safeMergeWrapped', { value: true });
+        vd.merge = function (
+          others: VertexData | VertexData[],
+          use32BitsIndices?: boolean,
+          forceCloneIndices?: boolean,
+          mergeMaterialIds?: boolean,
+          enableCompletion?: boolean
+        ) {
+          return origMerge(
+            others,
+            use32BitsIndices,
+            forceCloneIndices,
+            mergeMaterialIds,
+            enableCompletion ?? true
+          );
+        };
+      }
+      return vd;
+    };
+
+    const SafeVertexData = new Proxy(VertexData, {
+      construct(target, args, newTarget) {
+        const instance = Reflect.construct(
+          target,
+          args,
+          newTarget === SafeVertexData ? target : newTarget
+        );
+        return wrapVertexDataForSafeMerge(instance);
+      },
+      get(target, prop, receiver) {
+        const orig = Reflect.get(target, prop, receiver);
+        if (typeof prop === 'string' && typeof orig === 'function') {
+          return (...fnArgs: any[]) => {
+            const res = Reflect.apply(orig, target, fnArgs);
+            return wrapVertexDataForSafeMerge(res);
+          };
+        }
+        return typeof orig === 'function' ? orig.bind(target) : orig;
+      },
+    });
+
     const BABYLON_NS = {
       ...BABYLON_CORE,
+      Mesh: SafeMesh,
       MeshBuilder: SafeMeshBuilder,
+      VertexData: SafeVertexData,
       PBRMaterial: SafePBRMaterial,
       DynamicTexture: SafeDynamicTexture,
       GlowLayer: SafeGlowLayer,
@@ -814,7 +899,7 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
       ['service', context.service],
       ['BABYLON', BABYLON_NS],
       ['MeshBuilder', SafeMeshBuilder],
-      ['Mesh', Mesh],
+      ['Mesh', SafeMesh],
       ['TransformNode', TransformNode],
       ['Vector2', Vector2],
       ['Vector3', Vector3],
@@ -835,7 +920,7 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
       ['MultiMaterial', MultiMaterial],
       ['Texture', Texture],
       ['DynamicTexture', SafeDynamicTexture],
-      ['VertexData', VertexData],
+      ['VertexData', SafeVertexData],
       ['VertexBuffer', VertexBuffer],
       ['CSG', CSG],
       ['CSG2', CSG2],

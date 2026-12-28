@@ -2,6 +2,7 @@ import { createRequire } from 'module';
 import {
   Color3,
   Mesh,
+  MeshBuilder,
   NullEngine,
   PBRMaterial,
   VertexBuffer,
@@ -1586,5 +1587,171 @@ describe('Script-First Pipeline Helpers (Stage 1 & Stage 2)', () => {
     expect(bridgeRecovered.toolCalls).toHaveLength(1);
     expect(bridgeRecovered.toolCalls[0].name).toBe('modeler_execute_babylon_code');
     expect(bridgeRecovered.toolCalls[0].arguments.code).toContain('createBeveledBox("Bridge_Fix"');
+  });
+
+  it('skips internal editor helpers like editor_weight_paint_cursor and auto-registers raw MeshBuilder meshes during retopologizeMesh loops over scene.meshes', async () => {
+    // Ensure weight paint cursors exist in scene.meshes (simulating a session where weight paint was opened)
+    service.weightPaintController.setActive(true);
+    service.weightPaintController.setActive(false);
+    expect(service.scene.getMeshByName('editor_weight_paint_cursor')).toBeTruthy();
+
+    const res = JSON.parse(
+      await service.aiAgent.executeToolCall('modeler_execute_babylon_code', {
+        description: 'Decimate scene.meshes safely even when editor helper cursors exist',
+        code: `
+          const mat = createPBRMaterial('kiosk_brass', { color: '#c89d4c', metallic: 0.85, roughness: 0.25 });
+          // Deliberately do NOT call registerMesh() on this raw MeshBuilder mesh
+          const dome = MeshBuilder.CreateSphere('espresso_dome', { diameter: 0.8, segments: 24 }, scene);
+          dome.material = mat;
+          const domeTrisBefore = getPolyCount(dome);
+
+          const cursorMesh = scene.getMeshByName('editor_weight_paint_cursor');
+          const cursorViaGetMesh = getMesh('editor_weight_paint_cursor');
+          const cursorPolyCount = cursorMesh ? getPolyCount(cursorMesh) : -1;
+
+          // Simulate an agent polygon-budget loop iterating all scene.meshes sorted by index count
+          const skipped = [];
+          const decimated = [];
+          const sorted = [...scene.meshes]
+            .filter((m) => m && !m.isDisposed() && m.getTotalIndices() > 0)
+            .sort((a, b) => b.getTotalIndices() - a.getTotalIndices());
+          for (const m of sorted) {
+            const tris = Math.floor(m.getTotalIndices() / 3);
+            if (tris > 500) {
+              const r = await retopologizeMesh(m, { mode: 'decimate', targetTriangles: 450 });
+              if (r?.status === 'skipped') skipped.push(m.name);
+              else if (r?.status === 'ok') decimated.push(m.name);
+            }
+          }
+
+          // Also verify passing an editor helper name as string skips cleanly
+          const stringSkip = await retopologizeMesh('editor_weight_paint_cursor', { mode: 'decimate', targetTriangles: 400 });
+
+          return {
+            domeTrisBefore,
+            domeTrisAfter: getPolyCount(dome),
+            cursorViaGetMesh: cursorViaGetMesh ? cursorViaGetMesh.name : null,
+            cursorPolyCount,
+            skipped,
+            decimated,
+            stringSkipStatus: stringSkip?.status,
+          };
+        `,
+      })
+    );
+
+    expect(res.status).toBe('ok');
+    expect(res.result.cursorViaGetMesh).toBeNull();
+    expect(res.result.cursorPolyCount).toBe(0);
+    expect(res.result.skipped).toContain('editor_weight_paint_cursor');
+    expect(res.result.decimated).toContain('espresso_dome');
+    expect(res.result.domeTrisAfter).toBeLessThan(res.result.domeTrisBefore);
+    expect(res.result.stringSkipStatus).toBe('skipped');
+  });
+
+  it('merges meshes with mismatched vertex attributes across Mesh.MergeMeshes, BABYLON.Mesh.MergeMeshes, mergeMeshes, and VertexData.merge', async () => {
+    const res = JSON.parse(
+      await service.aiAgent.executeToolCall('modeler_execute_babylon_code', {
+        description: 'Verify attribute normalization across all script merge paths',
+        code: `
+          const makeRawMesh = (name) => {
+            const m = new Mesh(name, scene);
+            m.setVerticesData(VertexBuffer.PositionKind, [0, 0, 0, 1, 0, 0, 0, 1, 0]);
+            m.setIndices([0, 1, 2]);
+            return m;
+          };
+
+          const makeTangentColorBox = (name, x) => {
+            const b = MeshBuilder.CreateBox(name, { size: 0.5 }, scene);
+            b.position.x = x;
+            const n = b.getTotalVertices();
+            const tangents = new Float32Array(n * 4);
+            for (let i = 0; i < tangents.length; i += 4) {
+              tangents[i] = 1;
+              tangents[i + 3] = 1;
+            }
+            b.setVerticesData(VertexBuffer.TangentKind, tangents, false, 4);
+            b.setVerticesData(VertexBuffer.UV2Kind, new Float32Array(n * 2), false, 2);
+            b.setVerticesData(VertexBuffer.ColorKind, new Float32Array(n * 4).fill(0.8), false, 4);
+            return b;
+          };
+
+          // 1. Direct Mesh.MergeMeshes (raw custom mesh + box with UV/normal/tangent/uv2/color)
+          const raw1 = makeRawMesh('raw1');
+          const box1 = makeTangentColorBox('box1', 1);
+          const isMeshInstance = raw1 instanceof Mesh && box1 instanceof BABYLON.Mesh;
+          const mergedDirect = Mesh.MergeMeshes([raw1, box1], true, true, undefined, false, false);
+          mergedDirect.name = 'Merged_Direct';
+          registerMesh(mergedDirect);
+
+          // 2. Direct BABYLON.Mesh.MergeMeshes
+          const raw2 = makeRawMesh('raw2');
+          const box2 = MeshBuilder.CreateBox('box2', { size: 0.5 }, scene);
+          box2.position.x = 2;
+          const mergedBabylonNs = BABYLON.Mesh.MergeMeshes([raw2, box2], true, true);
+          mergedBabylonNs.name = 'Merged_BabylonNs';
+          registerMesh(mergedBabylonNs);
+
+          // 3. mergeMeshes helper with tangents + uv2 + colors + raw mesh
+          const raw3 = makeRawMesh('raw3');
+          const box3 = makeTangentColorBox('box3', 3);
+          const mergedHelper = mergeMeshes([raw3, box3], 'Merged_Helper');
+
+          // 4. Direct VertexData.merge with mismatched attributes
+          const raw4 = makeRawMesh('raw4');
+          const box4 = makeTangentColorBox('box4', 4);
+          const vdA = VertexData.ExtractFromMesh(raw4);
+          const vdB = VertexData.ExtractFromMesh(box4);
+          vdA.merge(vdB);
+          const mergedVdMesh = new Mesh('Merged_VertexData', scene);
+          vdA.applyToMesh(mergedVdMesh);
+          raw4.dispose();
+          box4.dispose();
+          registerMesh(mergedVdMesh);
+
+          return {
+            isMeshInstance,
+            doubleSideConst: Mesh.DOUBLESIDE === BABYLON.Mesh.DOUBLESIDE,
+            directVerts: mergedDirect?.getTotalVertices() || 0,
+            babylonNsVerts: mergedBabylonNs?.getTotalVertices() || 0,
+            helperVerts: mergedHelper?.getTotalVertices() || 0,
+            vdVerts: mergedVdMesh?.getTotalVertices() || 0,
+          };
+        `,
+      })
+    );
+
+    expect(res.status).toBe('ok');
+    expect(res.result.isMeshInstance).toBe(true);
+    expect(res.result.doubleSideConst).toBe(true);
+    expect(res.result.directVerts).toBe(27);
+    expect(res.result.babylonNsVerts).toBe(27);
+    expect(res.result.helperVerts).toBe(27);
+    expect(res.result.vdVerts).toBe(27);
+
+    // 5. Verify modeler_merge_meshes tool also normalizes mismatched vertex attributes
+    const toolRaw = new Mesh('ToolRaw', service.scene);
+    toolRaw.setVerticesData(VertexBuffer.PositionKind, [0, 0, 0, 1, 0, 0, 0, 1, 0]);
+    toolRaw.setIndices([0, 1, 2]);
+    service.importedMeshes.push(toolRaw);
+
+    const toolBox = MeshBuilder.CreateBox('ToolBox', { size: 1 }, service.scene);
+    toolBox.setVerticesData(
+      VertexBuffer.TangentKind,
+      new Float32Array(toolBox.getTotalVertices() * 4).fill(1),
+      false,
+      4
+    );
+    service.importedMeshes.push(toolBox);
+
+    const toolMergeRes = JSON.parse(
+      await service.aiAgent.executeToolCall('modeler_merge_meshes', {
+        meshNames: ['ToolRaw', 'ToolBox'],
+        newName: 'ToolMerged',
+      })
+    );
+    expect(toolMergeRes.status).toBe('ok');
+    expect(toolMergeRes.mergedMeshName).toBe('ToolMerged');
+    expect(toolMergeRes.vertices).toBe(27);
   });
 });

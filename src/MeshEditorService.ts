@@ -78,6 +78,7 @@ import { CharacterAnimationService } from './animation/CharacterAnimationLibrary
 import { ColladaConverter } from './loaders/ColladaConverter';
 import { createProceduralEnvironmentTexture } from './utils/proceduralEnvironment';
 import { serializeJsonToBlob } from './utils/jsonBlobSerializer';
+import { normalizeMeshesForMerge } from './geometry/vertexAttributeUtils';
 import {
   pickSemanticSceneName,
   SemanticSceneNameCandidate,
@@ -3753,6 +3754,7 @@ export class MeshEditorService {
     for (const m of meshesToMerge) {
       m.computeWorldMatrix(true);
     }
+    normalizeMeshesForMerge(meshesToMerge, { ensureNormals: true });
 
     const firstMesh = meshesToMerge[0];
     const targetParent = firstMesh.parent;
@@ -4298,6 +4300,10 @@ export class MeshEditorService {
         return childMeshes[0];
       }
       if (childMeshes.length > 1) {
+        for (const cm of childMeshes) {
+          cm.computeWorldMatrix(true);
+        }
+        normalizeMeshesForMerge(childMeshes, { ensureNormals: true });
         const merged = Mesh.MergeMeshes(childMeshes, false, true, undefined, false, true);
         if (merged) {
           for (const cm of childMeshes) {

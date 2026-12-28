@@ -7,6 +7,7 @@ import {
   VertexData,
 } from '@babylonjs/core';
 import { AbstractEditorTool } from './AbstractEditorTool';
+import { normalizeMeshesForMerge } from '../../geometry/vertexAttributeUtils';
 import {
   ALL_ASSIGNABLE_PHOTOGRAMMETRY_TAGS,
   applyMultiViewColoringToMesh,
@@ -1463,6 +1464,7 @@ export class PhotogrammetryEditorTool extends AbstractEditorTool {
         validMeshes[0].name = meshName;
         return validMeshes[0];
       }
+      normalizeMeshesForMerge(validMeshes);
       const merged = Mesh.MergeMeshes(validMeshes, true, true, undefined, false, true);
       if (!merged) {
         validMeshes[0].name = meshName;

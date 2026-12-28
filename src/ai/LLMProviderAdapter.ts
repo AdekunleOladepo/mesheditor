@@ -14,7 +14,7 @@ export interface AIProtocolInfo {
 }
 
 export const DEFAULT_AZURE_API_VERSION = '2024-10-21';
-export const DEFAULT_MAX_OUTPUT_TOKENS = 16384;
+export const DEFAULT_MAX_OUTPUT_TOKENS = 32768;
 export const DEFAULT_ANTHROPIC_MAX_TOKENS = DEFAULT_MAX_OUTPUT_TOKENS;
 export const DEFAULT_OLLAMA_NUM_CTX = 32768;
 
@@ -972,7 +972,7 @@ export function modelUsesMaxCompletionTokens(model: string): boolean {
 
 /**
  * Resolves the effective Max Output Tokens setting from config or explicit override,
- * falling back to DEFAULT_MAX_OUTPUT_TOKENS (16384).
+ * falling back to DEFAULT_MAX_OUTPUT_TOKENS (32768).
  */
 export function resolveMaxOutputTokens(
   cfg: Partial<AIAgentEndpointConfig>,

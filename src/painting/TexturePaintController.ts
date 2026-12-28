@@ -335,6 +335,7 @@ export class TexturePaintController {
       this.cursorRing.material = mat;
       this.cursorRing.isPickable = false;
       this.cursorRing.isVisible = false;
+      (this.cursorRing as any).metadata = { isEditorHelper: true };
 
       this.symCursorRing = MeshBuilder.CreateTorus(
         'editor_texpaint_sym_cursor',
@@ -349,6 +350,7 @@ export class TexturePaintController {
       this.symCursorRing.material = symMat;
       this.symCursorRing.isPickable = false;
       this.symCursorRing.isVisible = false;
+      (this.symCursorRing as any).metadata = { isEditorHelper: true };
 
       this.updateCursorScale();
     } catch {
