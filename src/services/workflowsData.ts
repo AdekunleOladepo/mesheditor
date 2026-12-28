@@ -624,7 +624,7 @@ export const MESH_EDITOR_WORKFLOWS: WorkflowEntry[] = [
       "AI Asset Pack",
       "AI Mesh Agent"
     ],
-    "youtube": ""
+    "youtube": "https://youtu.be/YfK814ZwmhU"
   },
   {
     "id": "ai-parametric-generator",
@@ -641,7 +641,7 @@ export const MESH_EDITOR_WORKFLOWS: WorkflowEntry[] = [
       "AI Parametric Generator",
       "Material"
     ],
-    "youtube": ""
+    "youtube": "https://youtu.be/w-yFJ99Cd-E"
   },
   {
     "id": "circle-to-edit-ai",
@@ -658,7 +658,7 @@ export const MESH_EDITOR_WORKFLOWS: WorkflowEntry[] = [
       "AI Mesh Agent",
       "Circle-to-Edit"
     ],
-    "youtube": ""
+    "youtube": "https://youtu.be/rnb0DEh4Vio"
   },
   {
     "id": "ai-edit-existing-model",

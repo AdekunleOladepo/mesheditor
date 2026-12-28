@@ -536,7 +536,7 @@ window.MESH_EDITOR_WORKFLOWS = [
       'Re-Roll individual slots if needed (or refine in AI Mesh Agent) and export as a combined .glb pack or a .zip of individual origin-centered .glb files + manifest.json'
     ],
     tools: ['AI Asset Pack', 'AI Mesh Agent'],
-    youtube: ''
+    youtube: 'https://youtu.be/YfK814ZwmhU'
   },
   {
     id: 'ai-parametric-generator',
@@ -550,7 +550,7 @@ window.MESH_EDITOR_WORKFLOWS = [
       'Click Bake Static when finished, edit the generator script directly, or export the reusable blueprint as .parametric.json'
     ],
     tools: ['AI Parametric Generator', 'Material'],
-    youtube: ''
+    youtube: 'https://youtu.be/w-yFJ99Cd-E'
   },
   {
     id: 'circle-to-edit-ai',
@@ -564,7 +564,7 @@ window.MESH_EDITOR_WORKFLOWS = [
       'Click Send to AI (or Attach to review first) so the AI edits the exact marked 3D region with full Undo support'
     ],
     tools: ['AI Mesh Agent', 'Circle-to-Edit'],
-    youtube: ''
+    youtube: 'https://youtu.be/rnb0DEh4Vio'
   },
   {
     id: 'ai-edit-existing-model',
