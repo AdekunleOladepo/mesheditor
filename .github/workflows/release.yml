@@ -104,8 +104,8 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            platform_name: macOS (arm64 & x64)
-            build_cmd: npx electron-builder --mac --publish never --config electron-builder.yml
+            platform_name: macOS (Apple Silicon arm64)
+            build_cmd: npx electron-builder --mac --arm64 --publish never --config electron-builder.yml
             artifact_name: release-desktop-macos
           - os: windows-latest
             platform_name: Windows (NSIS & Portable)
@@ -199,7 +199,7 @@ jobs:
             ## 📦 Mesh Editor ${{ steps.release_meta.outputs.tag }} — Distribution Downloads
 
             ### 🖥️ Desktop Applications
-            - **macOS (Apple Silicon `arm64` & Intel `x64`)**: `MeshEditor-*-mac-*.dmg` / `.zip`
+            - **macOS (Apple Silicon `arm64`)**: `MeshEditor-*-mac-arm64.dmg` / `.zip`
             - **Windows (`x64` & `arm64`)**: `MeshEditor-*-win-*-nsis.exe` (Installer) / `MeshEditor-*-win-*-portable.exe` (Portable)
             - **Linux (`x64`)**: `MeshEditor-*-linux-x64.AppImage` / `MeshEditor-*-linux-x64.deb`
 
@@ -372,12 +372,6 @@ jobs:
             butler push "${MAC_ARM64}" "${ITCH_TARGET}:osx-arm64" --userversion "${VERSION}"
           fi
 
-          MAC_X64=$(find artifacts-itch/desktop -name "*-mac-x64.zip" | head -n 1 || true)
-          if [ -n "${MAC_X64}" ]; then
-            echo "Pushing macOS x64 build (${MAC_X64}) to ${ITCH_TARGET}:osx-x64..."
-            butler push "${MAC_X64}" "${ITCH_TARGET}:osx-x64" --userversion "${VERSION}"
-          fi
-
           LINUX_APPIMAGE=$(find artifacts-itch/desktop -name "*-linux-*.AppImage" | head -n 1 || true)
           if [ -n "${LINUX_APPIMAGE}" ]; then
             mkdir -p staging-linux
@@ -485,17 +479,11 @@ jobs:
             gjpush -g "${GAME_ID}" -p "${PACKAGE_ID}" -r "${VERSION}" "${WIN_PORTABLE}"
           fi
 
-          # 3. macOS Builds (Apple Silicon arm64 & Intel x64 .zip app bundles)
+          # 3. macOS Build (Apple Silicon arm64 .zip app bundle)
           MAC_ARM64=$(find artifacts-gamejolt/desktop -name "*-mac-arm64.zip" | head -n 1 || true)
           if [ -n "${MAC_ARM64}" ]; then
             echo "Pushing macOS arm64 build (${MAC_ARM64}) to Game Jolt..."
             gjpush -g "${GAME_ID}" -p "${PACKAGE_ID}" -r "${VERSION}" "${MAC_ARM64}"
-          fi
-
-          MAC_X64=$(find artifacts-gamejolt/desktop -name "*-mac-x64.zip" | head -n 1 || true)
-          if [ -n "${MAC_X64}" ]; then
-            echo "Pushing macOS x64 build (${MAC_X64}) to Game Jolt..."
-            gjpush -g "${GAME_ID}" -p "${PACKAGE_ID}" -r "${VERSION}" "${MAC_X64}"
           fi
 
           # 4. Linux AppImage Build

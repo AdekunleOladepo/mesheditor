@@ -169,7 +169,7 @@ docker run --rm -p 8080:8080 -p 8787:8787 mesheditor:local
 
 ## Desktop Application (Electron)
 
-Download prebuilt installers for **macOS** (Apple Silicon & Intel), **Windows**, and **Linux** from **[GitHub Releases](https://github.com/peer2p/mesheditor/releases)**, or build locally from source.
+Download prebuilt installers for **macOS** (Apple Silicon), **Windows**, and **Linux** from **[GitHub Releases](https://github.com/peer2p/mesheditor/releases)**, or build locally from source.
 
 Desktop builds include:
 
@@ -186,7 +186,7 @@ npm run desktop:dev
 npm run desktop:start
 
 # Package native installers into release/
-npm run desktop:build:mac    # .dmg & .zip (Apple Silicon + Intel)
+npm run desktop:build:mac    # .dmg & .zip (Apple Silicon arm64)
 npm run desktop:build:win    # NSIS .exe & Portable
 npm run desktop:build:linux  # .AppImage & .deb
 npm run desktop:build:all    # All platforms in one run

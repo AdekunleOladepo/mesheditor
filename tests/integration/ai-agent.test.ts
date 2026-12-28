@@ -27,6 +27,7 @@ describe('AI Mesh Agent (Text-to-Mesh, Image-to-Mesh & Mesh Update) Integration 
   afterEach(() => {
     service.dispose();
     canvas.remove();
+    document.body.innerHTML = '';
   });
 
   describe('1. OpenAI-Compatible Endpoint Configuration & Built-in Skills', () => {
@@ -790,10 +791,10 @@ Build low-poly trees using cylinder trunks and icosphere foliage.`;
       expect(tabBtnAI?.getAttribute('aria-selected')).toBe('true');
       expect(tabPanelAI?.hidden).toBe(false);
 
-      // 3. Test Maximum Polygons up to 500,000 and budget chips (persists immediately)
+      // 3. Test Maximum Polygons up to 1,000,000 and budget chips (persists immediately)
       const maxPolyInput = container.querySelector('#aiMaxPolyInput') as HTMLInputElement | null;
       const maxPolyVal = container.querySelector('#aiMaxPolyVal') as HTMLElement | null;
-      expect(maxPolyInput?.max).toBe('500000');
+      expect(maxPolyInput?.max).toBe('1000000');
 
       const chip500K = container.querySelector('#aiMaxPolyChips button[data-poly="500000"]') as HTMLButtonElement | null;
       expect(chip500K).toBeTruthy();
@@ -801,6 +802,13 @@ Build low-poly trees using cylinder trunks and icosphere foliage.`;
       expect(maxPolyInput?.value).toBe('500000');
       expect(maxPolyVal?.textContent).toContain('500');
       expect(app.service.aiAgent.getConfig().maxPolygons).toBe(500000);
+
+      const chip1M = container.querySelector('#aiMaxPolyChips button[data-poly="1000000"]') as HTMLButtonElement | null;
+      expect(chip1M).toBeTruthy();
+      chip1M?.click();
+      expect(maxPolyInput?.value).toBe('1000000');
+      expect(maxPolyVal?.textContent).toBe((1000000).toLocaleString());
+      expect(app.service.aiAgent.getConfig().maxPolygons).toBe(1000000);
 
       // 4. Close central Settings modal via Done button
       const btnDone = container.querySelector('#btnSettingsDone') as HTMLButtonElement | null;
