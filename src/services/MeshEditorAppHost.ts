@@ -130,6 +130,9 @@ export interface MeshEditorAppHost {
   openHelpModal(initialTopicId?: string): void;
   closeHelpModal(): void;
   isHelpModalOpen(): boolean;
+  openFloatingHelpCoach(options?: { initialQuestion?: string; autoSend?: boolean }): void;
+  closeFloatingHelpCoach(): void;
+  isFloatingHelpCoachOpen(): boolean;
   startGuidedTour(startIndex?: number): void;
   closeGuidedTour(restoreFocus?: boolean): void;
   isGuidedTourOpen(): boolean;

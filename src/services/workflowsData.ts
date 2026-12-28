@@ -592,6 +592,24 @@ export const MESH_EDITOR_WORKFLOWS: WorkflowEntry[] = [
     "youtube": "https://youtu.be/tTr5Pdzaz7w"
   },
   {
+    "id": "ai-help-coach-guided-workflow",
+    "category": "AI & MCP Pipelines",
+    "title": "Plan Multi-Tool Workflows & Prefill Prompts with AI Help Coach",
+    "summary": "Ask the scene-aware AI Help Coach how to achieve any 3D goal, float the coach alongside the viewport, spotlight UI controls, and insert or run tailored prompts directly in the right tool.",
+    "steps": [
+      "Click Help (?) → Ask AI Coach (or click Ask AI Coach inside any tool’s \"?\" help popup) and describe what you want to create, edit, rig, animate, or optimize",
+      "Review the tailored multi-step checklist and click Pop Out Floating Coach (or click any action button) to float the coach beside your 3D viewport while keeping your steps visible",
+      "Click Open Tool, Show in UI (spotlight), Insert Prompt (prefill & review), or Insert & Run to launch prompts directly across 10 promptable tools such as AI Mesh Agent, Parametric Generator, Material AI, Shader Studio, and Game-Readiness",
+      "Check off completed steps as you go or ask follow-up questions with Live Scene Context enabled"
+    ],
+    "tools": [
+      "Help Assistant",
+      "AI Help Coach",
+      "AI Mesh Agent"
+    ],
+    "youtube": ""
+  },
+  {
     "id": "generate-ai-asset-pack",
     "category": "AI & MCP Pipelines",
     "title": "Generate a Cohesive 3D Game Asset Pack in One Batch",

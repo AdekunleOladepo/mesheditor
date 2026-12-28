@@ -747,6 +747,9 @@
           </div>
           <div class="tool-help-body" id="toolHelpBody"></div>
           <div class="tool-help-footer">
+            <button type="button" class="tool-btn tool-btn-secondary" id="btnAskCoachToolHelp">
+              <i class="app-icon" data-lucide="sparkles"></i> Ask AI Coach
+            </button>
             <button class="tool-btn btn-primary" id="btnDoneToolHelp">Got it!</button>
           </div>
         </div>
@@ -912,6 +915,10 @@
             </div>
           </div>
           <div class="help-assistant-header-actions">
+            <button type="button" class="tool-btn tool-btn-secondary help-coach-launch-btn" id="btnHelpOpenCoachHeader" title="Open the floating AI Help Coach alongside your 3D workspace">
+              <span class="btn-icon"><i class="app-icon" data-lucide="sparkles"></i></span>
+              <span class="btn-label">Floating AI Coach</span>
+            </button>
             <button type="button" class="tool-btn help-tour-launch-btn" id="btnHelpStartTourHeader">
               <span class="btn-icon"><i class="app-icon" data-lucide="play"></i></span>
               <span class="btn-label">Start Guided Tour</span>
@@ -1015,6 +1022,30 @@
 
       <!-- Non-Modal Interactive Guided Tour Spotlight & Popover -->
       <div id="helpTourSpotlight" class="help-tour-spotlight" aria-hidden="true" style="display: none;"></div>
+      <div id="helpSpotlightBadge" class="help-spotlight-badge" role="status" aria-live="polite" style="display: none;"></div>
+
+      <!-- Non-Modal Floating AI Help Coach Window -->
+      <dialog id="helpCoachDialog" class="help-coach-floating" popover="manual" aria-labelledby="helpCoachFloatingTitle">
+        <div class="help-coach-floating-header" id="helpCoachFloatingHeader" title="Drag to move AI Help Coach">
+          <div class="help-coach-floating-title-row">
+            <span class="help-coach-floating-icon"><i class="app-icon" data-lucide="sparkles"></i></span>
+            <h3 id="helpCoachFloatingTitle" class="help-coach-floating-title">AI Help Coach</h3>
+            <span class="help-coach-floating-pill">Live Guide</span>
+          </div>
+          <div class="help-coach-floating-actions">
+            <button type="button" class="dialog-btn" id="btnDockHelpCoach" title="Dock back into Help Assistant" aria-label="Dock back into Help Assistant">
+              <i class="app-icon" data-lucide="book-open"></i>
+            </button>
+            <button type="button" class="dialog-btn" id="btnCollapseHelpCoach" title="Minimize Help Coach" aria-label="Minimize Help Coach">
+              <i class="app-icon" data-lucide="minimize-2"></i>
+            </button>
+            <button type="button" class="dialog-btn btn-close" id="btnCloseHelpCoach" title="Close AI Help Coach" aria-label="Close AI Help Coach">
+              <i class="app-icon" data-lucide="x"></i>
+            </button>
+          </div>
+        </div>
+        <div id="helpCoachFloatingHost" class="help-coach-floating-host"></div>
+      </dialog>
       <dialog id="helpTourPopover" class="help-tour-popover" popover="manual" aria-labelledby="helpTourStepTitle">
         <div class="help-tour-header">
           <div class="help-tour-badge-row">
@@ -1442,6 +1473,8 @@
                 </div>
 
                 <div class="setting-item">
+                  <div id="aiEndpointFeedback" class="settings-inline-feedback settings-inline-feedback--top" role="status" aria-live="polite" style="display: none;"></div>
+
                   <div class="ai-preset-header-row">
                     <span class="ai-field-sublabel">Quick Presets</span>
                     <span class="ai-field-hint">Select a provider to auto-fill protocol, endpoint URL, and default model.</span>
@@ -1626,17 +1659,16 @@
                     </div>
                   </div>
 
-                  <!-- Temperature & Max Output Tokens Controls -->
+                  <!-- Temperature (Toggle + Value) & Max Output Tokens in One Row -->
                   <div class="settings-ai-grid">
-                    <div class="ai-form-group">
-                      <label class="ai-inline-check-label" for="aiSendTemperatureCheck">
-                        <input type="checkbox" id="aiSendTemperatureCheck" checked />
-                        <span>Send Temperature</span>
-                      </label>
-                      <span class="ai-field-hint">Uncheck to omit <code>temperature</code> and use the model's default (for reasoning or fixed-temperature models).</span>
-                    </div>
-                    <div class="ai-form-group">
-                      <label for="aiTemperatureInput">Temperature</label>
+                    <div class="ai-form-group ai-temp-group">
+                      <div class="ai-slider-header" style="margin-bottom: 2px;">
+                        <label class="ai-inline-check-label" for="aiSendTemperatureCheck">
+                          <input type="checkbox" id="aiSendTemperatureCheck" checked />
+                          <span>Send Temperature</span>
+                        </label>
+                        <span class="ai-field-hint" style="margin: 0;">0.0 – 2.0</span>
+                      </div>
                       <input
                         type="number"
                         id="aiTemperatureInput"
@@ -1645,23 +1677,24 @@
                         max="2"
                         step="0.05"
                         value="0.2"
+                        aria-label="Temperature"
                       />
-                      <span class="ai-field-hint">Range 0.0 (deterministic) to 2.0 (creative). Default: 0.2.</span>
+                      <span class="ai-field-hint">Uncheck to omit <code>temperature</code> and use model default (default: 0.2).</span>
                     </div>
-                  </div>
 
-                  <div class="ai-form-group">
-                    <label for="aiMaxTokensInput">Max Output Tokens</label>
-                    <input
-                      type="number"
-                      id="aiMaxTokensInput"
-                      class="ai-input"
-                      min="256"
-                      max="128000"
-                      step="256"
-                      value="32768"
-                    />
-                    <span class="ai-field-hint">Upper output token limit mapped automatically per provider (<code>max_tokens</code>, <code>max_completion_tokens</code>, <code>max_output_tokens</code>, <code>maxOutputTokens</code>, or <code>num_predict</code>). Default: 32768.</span>
+                    <div class="ai-form-group">
+                      <label for="aiMaxTokensInput">Max Output Tokens</label>
+                      <input
+                        type="number"
+                        id="aiMaxTokensInput"
+                        class="ai-input"
+                        min="256"
+                        max="128000"
+                        step="256"
+                        value="32768"
+                      />
+                      <span class="ai-field-hint">Mapped automatically per provider (<code>max_tokens</code>, <code>max_completion_tokens</code>, <code>max_output_tokens</code>, <code>maxOutputTokens</code>, or <code>num_predict</code>). Default: 32768.</span>
+                    </div>
                   </div>
 
                   <!-- Optional Token Cost Estimation -->
@@ -1753,8 +1786,6 @@
                       </div>
                     </div>
                   </div>
-
-                  <div id="aiEndpointFeedback" class="settings-inline-feedback" role="status" aria-live="polite" style="display: none;"></div>
                 </div>
               </div>
 
@@ -1850,29 +1881,46 @@
                 </div>
               </div>
 
-              <!-- Section 2: Built-in Agent Skills -->
-              <div class="settings-section">
-                <h4 class="settings-section-title"><i class="app-icon" data-lucide="sparkles"></i> Agent Skills</h4>
-                <div id="aiSkillsList" class="ai-skills-list settings-ai-skills-grid"></div>
-              </div>
+              <!-- Section 2: Built-in Agent Skills (Collapsed by Default) -->
+              <details class="settings-section settings-collapsible-section" id="aiSkillsSection">
+                <summary class="settings-collapsible-summary">
+                  <span class="settings-collapsible-title-wrap">
+                    <i class="app-icon settings-collapsible-chevron" data-lucide="chevron-right"></i>
+                    <span class="settings-section-title">
+                      <i class="app-icon" data-lucide="sparkles"></i> Agent Skills
+                      <span id="aiSkillsCount" class="ai-slider-subtext settings-collapsible-count"></span>
+                    </span>
+                  </span>
+                </summary>
+                <div class="settings-collapsible-body">
+                  <div id="aiSkillsList" class="ai-skills-list settings-ai-skills-grid"></div>
+                </div>
+              </details>
 
-              <!-- Section 2b: AI Tool Set -->
-              <div class="settings-section">
-                <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
-                  <h4 class="settings-section-title" style="margin: 0;">
-                    <i class="app-icon" data-lucide="wrench"></i> Tool Set
-                    <span id="aiToolSetCount" class="ai-slider-subtext" style="font-weight: 400; margin-left: 6px;"></span>
-                  </h4>
-                  <div class="ai-preset-chips" style="margin: 0;">
-                    <button type="button" class="ai-chip-btn" id="btnAIToolsCorePreset">Core Tools (Default)</button>
-                    <button type="button" class="ai-chip-btn" id="btnAIToolsAllPreset">Enable All</button>
+              <!-- Section 2b: AI Tool Set (Collapsed by Default) -->
+              <details class="settings-section settings-collapsible-section" id="aiToolSetSection">
+                <summary class="settings-collapsible-summary">
+                  <span class="settings-collapsible-title-wrap">
+                    <i class="app-icon settings-collapsible-chevron" data-lucide="chevron-right"></i>
+                    <span class="settings-section-title">
+                      <i class="app-icon" data-lucide="wrench"></i> Tool Set
+                      <span id="aiToolSetCount" class="ai-slider-subtext settings-collapsible-count"></span>
+                    </span>
+                  </span>
+                </summary>
+                <div class="settings-collapsible-body">
+                  <div class="settings-collapsible-toolbar">
+                    <div class="ai-slider-subtext" style="flex: 1; min-width: 180px;">
+                      Choose which <code>modeler_*</code> tools are sent to the AI model. Keeping only Core Tools enabled reduces prompt size and speeds up generation.
+                    </div>
+                    <div class="ai-preset-chips" style="margin: 0; flex-shrink: 0;">
+                      <button type="button" class="ai-chip-btn" id="btnAIToolsCorePreset">Core Tools (Default)</button>
+                      <button type="button" class="ai-chip-btn" id="btnAIToolsAllPreset">Enable All</button>
+                    </div>
                   </div>
+                  <div id="aiToolSetList" class="ai-skills-list settings-ai-skills-grid"></div>
                 </div>
-                <div class="ai-slider-subtext" style="margin-bottom: 8px;">
-                  Choose which <code>modeler_*</code> tools are sent to the AI model. Keeping only Core Tools enabled reduces prompt size and speeds up generation.
-                </div>
-                <div id="aiToolSetList" class="ai-skills-list settings-ai-skills-grid"></div>
-              </div>
+              </details>
 
               <!-- Section 3: Global Prompt Suffix -->
               <div class="settings-section">

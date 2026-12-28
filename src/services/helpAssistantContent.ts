@@ -2,6 +2,7 @@ import { MESH_EDITOR_WORKFLOWS } from './workflowsData';
 
 export type HelpActionId =
   | 'start-tour'
+  | 'open-floating-coach'
   | 'open-workflows-web'
   | 'open-create-mesh'
   | 'open-minicad'
@@ -29,6 +30,7 @@ export type HelpActionId =
 
 export type HelpTopicId =
   | 'welcome'
+  | 'ask-ai'
   | 'workflows'
   | 'create'
   | 'modify'
@@ -491,6 +493,14 @@ export const HELP_ASSISTANT_TOPICS: HelpTopicDefinition[] = [
         icon: 'compass',
         customHtml: `
           <div class="help-goal-grid">
+            <button type="button" class="help-goal-card help-goal-card-ai" data-jump-topic="ask-ai">
+              <span class="help-goal-icon"><i class="app-icon" data-lucide="sparkles"></i></span>
+              <span class="help-goal-body">
+                <strong>Ask AI Help Coach</strong>
+                <span>Get step-by-step tool flows, spotlight UI controls, or insert ready-to-run prompts</span>
+              </span>
+              <i class="app-icon help-goal-arrow" data-lucide="arrow-right"></i>
+            </button>
             <button type="button" class="help-goal-card" data-jump-topic="workflows">
               <span class="help-goal-icon"><i class="app-icon" data-lucide="route"></i></span>
               <span class="help-goal-body">
@@ -565,6 +575,52 @@ export const HELP_ASSISTANT_TOPICS: HelpTopicDefinition[] = [
             </button>
           </div>
         `,
+      },
+    ],
+  },
+  {
+    id: 'ask-ai',
+    navLabel: 'Ask AI Coach',
+    navSubtitle: 'Interactive flows & prompts',
+    icon: 'sparkles',
+    badge: 'AI',
+    heroTitle: 'AI Help Coach — Your Interactive Mesh Editor Guide',
+    heroSummary:
+      'Describe what you want to achieve and get a tailored tool flow. Open tools in one click, spotlight UI controls, insert prompts directly into the right tool, or float the coach next to your 3D viewport while you work.',
+    heroActions: [
+      {
+        action: 'open-floating-coach',
+        label: 'Pop Out Floating Coach',
+        icon: 'pin',
+        variant: 'primary',
+      },
+      {
+        action: 'open-ai-settings',
+        label: 'AI Provider Settings',
+        icon: 'settings',
+        variant: 'secondary',
+      },
+    ],
+    keywords: [
+      'ask ai',
+      'coach',
+      'assistant',
+      'help agent',
+      'chat',
+      'workflow',
+      'flow',
+      'prompt',
+      'insert',
+      'run',
+      'how to',
+      'explain',
+      'guide',
+    ],
+    sections: [
+      {
+        title: 'Interactive AI Help Coach',
+        icon: 'bot',
+        customHtml: '<div id="helpCoachModalHost" class="help-coach-modal-host"></div>',
       },
     ],
   },

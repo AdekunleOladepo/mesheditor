@@ -11,6 +11,16 @@ export { ToolsMenuService } from './ToolsMenuService';
 export { AIAgentUIService } from './AIAgentUIService';
 export { WindowLayoutService } from './WindowLayoutService';
 export { HelpModalService } from './HelpModalService';
+export { HelpCoachService, HELP_COACH_PROMPT_TARGETS } from './HelpCoachService';
+export type {
+  HelpCoachAction,
+  HelpCoachActionType,
+  HelpCoachMessage,
+  HelpCoachModalId,
+  HelpCoachPromptTarget,
+  HelpCoachStep,
+  HelpCoachStructuredReply,
+} from './HelpCoachService';
 export { EmbeddedTextureUIService } from './EmbeddedTextureUIService';
 export { FacetEditorUIService } from './FacetEditorUIService';
 export { ExportAndScreenshotService } from './ExportAndScreenshotService';

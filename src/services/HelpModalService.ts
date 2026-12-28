@@ -16,6 +16,7 @@ import {
   WORKFLOWS_WEB_URL,
   WorkflowEntry,
 } from './workflowsData';
+import { HelpCoachService } from './HelpCoachService';
 import type { MeshEditorAppHost } from './MeshEditorAppHost';
 
 export { HELP_ASSISTANT_STORAGE_KEY };
@@ -33,8 +34,18 @@ export class HelpModalService {
   private workflowSearchQuery = '';
   private workflowVideosOnly = false;
   private hasInitializedWorkflowVideoModal = false;
+  private briefSpotlightTimer: number | null = null;
+  private briefSpotlightDismissHandler: (() => void) | null = null;
+  public readonly helpCoach: HelpCoachService;
 
-  constructor(private readonly app: MeshEditorAppHost) {}
+  constructor(private readonly app: MeshEditorAppHost) {
+    this.helpCoach = new HelpCoachService(this.app, {
+      closeHelpModal: () => this.closeHelpModal(),
+      openHelpModal: (topicId) => this.openHelpModal(topicId),
+      highlightElementBriefly: (selector, label, dialogId) =>
+        this.highlightElementBriefly(selector, label, dialogId),
+    });
+  }
 
   private escapeHtml(str: string): string {
     return str
@@ -102,6 +113,7 @@ export class HelpModalService {
     this.renderHelpAssistantNav(helpModal);
     this.renderHelpAssistantPanes(helpModal);
     this.initHelpWorkflows(helpModal);
+    this.helpCoach.init();
     this.switchHelpTopic('welcome', { focusNav: false });
 
     const btnHelp = this.app.getElement('btnHelp') || document.getElementById('btnHelp');
@@ -112,6 +124,9 @@ export class HelpModalService {
     btnClose?.addEventListener('click', () => this.closeHelpModal());
     btnDone?.addEventListener('click', () => this.closeHelpModal());
 
+    helpModal.querySelector('#btnHelpOpenCoachHeader')?.addEventListener('click', () => {
+      this.openFloatingHelpCoach();
+    });
     helpModal.querySelector('#btnHelpStartTourHeader')?.addEventListener('click', () => {
       this.startGuidedTour(0);
     });
@@ -419,6 +434,11 @@ export class HelpModalService {
     const stage = helpModal.querySelector<HTMLElement>('#helpAssistantStage');
     if (stage) stage.scrollTop = 0;
 
+    if (validTopic === 'ask-ai') {
+      this.helpCoach.ensureMountedInModal();
+      this.helpCoach.refreshContextUI();
+    }
+
     this.app.refreshIcons(helpModal);
   }
 
@@ -580,6 +600,9 @@ export class HelpModalService {
       case 'start-tour':
         this.startGuidedTour(0);
         break;
+      case 'open-floating-coach':
+        this.openFloatingHelpCoach();
+        break;
       case 'open-workflows-web':
         if (typeof window !== 'undefined' && typeof window.open === 'function') {
           window.open(WORKFLOWS_WEB_URL, '_blank', 'noopener,noreferrer');
@@ -699,8 +722,104 @@ export class HelpModalService {
       helpModal.setAttribute('open', '');
     }
     helpModal.classList.add('active');
+    this.helpCoach.refreshContextUI();
     this.app.refreshIcons(helpModal);
     void this.refreshHelpMcpConfigSection(helpModal);
+  }
+
+  public openFloatingHelpCoach(options?: { initialQuestion?: string; autoSend?: boolean }): void {
+    this.initHelpAssistant();
+    this.markHelpAssistantSeen();
+    this.helpCoach.openFloatingCoach(options);
+  }
+
+  public closeFloatingHelpCoach(): void {
+    this.helpCoach.closeFloatingCoach();
+  }
+
+  public isFloatingHelpCoachOpen(): boolean {
+    return this.helpCoach.isFloatingCoachOpen();
+  }
+
+  /**
+   * Briefly illuminates a target UI element using the Help Spotlight overlay
+   * and a lightweight floating label so users can immediately locate it.
+   */
+  public highlightElementBriefly(selector: string, label?: string, dialogId?: string): boolean {
+    this.clearBriefSpotlight();
+    if (this.isGuidedTourOpen()) {
+      this.stopGuidedTour(false);
+    }
+
+    if (dialogId) {
+      if (this.app.isStackpanelDrawerCollapsed) {
+        this.app.toggleStackpanelDrawer(false);
+      }
+      this.app.toggleDialog(dialogId, true);
+      const dlg = this.app.getElement(dialogId);
+      if (dlg) {
+        this.app.toggleDialogMinimize(dlg, false);
+        this.app.bringDialogToFront(dlg);
+      }
+    }
+
+    const target = this.resolveTourTarget(selector, dialogId ? `#${dialogId}` : undefined);
+    const spotlight = this.app.getElement('helpTourSpotlight') || document.getElementById('helpTourSpotlight');
+    if (!target || !spotlight) return false;
+
+    target.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+    const rect = target.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) return false;
+
+    const pad = 6;
+    spotlight.style.display = 'block';
+    spotlight.style.left = `${Math.max(2, rect.left - pad)}px`;
+    spotlight.style.top = `${Math.max(2, rect.top - pad)}px`;
+    spotlight.style.width = `${rect.width + pad * 2}px`;
+    spotlight.style.height = `${rect.height + pad * 2}px`;
+
+    const badge = this.app.getElement('helpSpotlightBadge') || document.getElementById('helpSpotlightBadge');
+    if (badge) {
+      badge.textContent = label || 'Look here';
+      const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+      const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+      badge.style.display = 'inline-flex';
+      const top = rect.top > 48 ? rect.top - 36 : Math.min(vh - 38, rect.bottom + 10);
+      const left = Math.max(10, Math.min(vw - 240, rect.left));
+      badge.style.left = `${Math.round(left)}px`;
+      badge.style.top = `${Math.round(top)}px`;
+    }
+
+    const dismiss = () => this.clearBriefSpotlight();
+    this.briefSpotlightDismissHandler = dismiss;
+    window.setTimeout(() => {
+      if (this.briefSpotlightDismissHandler === dismiss) {
+        document.addEventListener('pointerdown', dismiss, { once: true, capture: true });
+      }
+    }, 60);
+
+    this.briefSpotlightTimer = window.setTimeout(() => {
+      this.clearBriefSpotlight();
+    }, 4200);
+
+    return true;
+  }
+
+  public clearBriefSpotlight(): void {
+    if (this.briefSpotlightTimer !== null) {
+      window.clearTimeout(this.briefSpotlightTimer);
+      this.briefSpotlightTimer = null;
+    }
+    if (this.briefSpotlightDismissHandler) {
+      document.removeEventListener('pointerdown', this.briefSpotlightDismissHandler, true);
+      this.briefSpotlightDismissHandler = null;
+    }
+    if (!this.isGuidedTourOpen()) {
+      const spotlight = this.app.getElement('helpTourSpotlight') || document.getElementById('helpTourSpotlight');
+      if (spotlight) spotlight.style.display = 'none';
+    }
+    const badge = this.app.getElement('helpSpotlightBadge') || document.getElementById('helpSpotlightBadge');
+    if (badge) badge.style.display = 'none';
   }
 
   /**
@@ -1813,6 +1932,8 @@ export class HelpModalService {
   }
 
   public dispose(): void {
+    this.clearBriefSpotlight();
+    this.helpCoach.dispose();
     this.stopGuidedTour(false);
   }
 
@@ -1859,6 +1980,9 @@ export class HelpModalService {
           </div>
           <div class="tool-help-body" id="toolHelpBody"></div>
           <div class="tool-help-footer">
+            <button type="button" class="tool-btn tool-btn-secondary" id="btnAskCoachToolHelp">
+              <i class="app-icon" data-lucide="sparkles"></i> Ask AI Coach
+            </button>
             <button class="tool-btn btn-primary" id="btnDoneToolHelp">Got it!</button>
           </div>
         </div>
@@ -1905,6 +2029,19 @@ export class HelpModalService {
           this.showPromptHelp('guide');
         });
       }
+    }
+
+    const askCoachBtn = modal.querySelector<HTMLButtonElement>('#btnAskCoachToolHelp');
+    if (askCoachBtn) {
+      askCoachBtn.onclick = () => {
+        modal!.classList.remove('active');
+        modal!.style.display = 'none';
+        const toolLabel = tool.menuLabel || tool.name;
+        this.openFloatingHelpCoach({
+          initialQuestion: `How do I get the best results with ${toolLabel}, and what is a good workflow using it?`,
+          autoSend: false,
+        });
+      };
     }
 
     this.app.refreshIcons();

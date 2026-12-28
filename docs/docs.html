@@ -685,7 +685,7 @@ editor.service.aiAgent.<span class="code-fn">saveConfig</span>({
                 <tbody>
                   <tr>
                     <td><code>app</code> / <code>service</code></td>
-                    <td>Direct references to <code>MeshEditorApp</code> and <code>MeshEditorService</code> (including reusable dialogs such as <code>app.openMaterialEditorModal(materialOrRef?, options?)</code> for live PBR editing with procedural synthesis and safe Cancel rollback).</td>
+                    <td>Direct references to <code>MeshEditorApp</code> and <code>MeshEditorService</code> (including reusable dialogs such as <code>app.openMaterialEditorModal(materialOrRef?, options?)</code> for live PBR editing with safe Cancel rollback, and <code>app.openFloatingHelpCoach(options?)</code> / <code>app.openHelpModal('ask-ai')</code> to launch the scene-aware AI Help Coach).</td>
                   </tr>
                   <tr>
                     <td><code>registerFileMenuItem(item)</code></td>
@@ -760,7 +760,7 @@ editor.service.aiAgent.<span class="code-fn">saveConfig</span>({
 │   ├── gameReadiness/               # GameReadinessAnalyzer, Auto-Fixer &amp; AI Visual Critique Reviewer
 │   ├── assetPack/                   # AI Asset Pack Style Bible planner &amp; parallel batch runner
 │   ├── materials/                   # AIMaterialAssistant (natural-language PBR creation, edits &amp; weathering)
-│   ├── services/                    # RecentFilesService, PBRMaterialEditorModalService, UI/Layout services
+│   ├── services/                    # HelpModalService, HelpCoachService, RecentFilesService, PBRMaterialEditorModalService, UI/Layout services
 │   ├── mesheditor.ejs               # Main HTML UI template (includes decentralized tool views)
 │   ├── mesheditor.css               # Unified dark theme &amp; responsive CSS
 │   ├── template.ts / styles.ts      # Auto-synced compiled template &amp; CSS for library bundles

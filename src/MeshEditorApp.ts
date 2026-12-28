@@ -391,6 +391,7 @@ export class MeshEditorApp {
               ? `${nodes.length} objects`
               : 'None';
         }
+        this.helpModals.helpCoach.refreshContextUI();
         options.events?.onSelectionChanged?.(nodes, activeMesh, subMeshId);
       },
       onSceneModified: () => {
@@ -1436,6 +1437,18 @@ export class MeshEditorApp {
     return this.helpModals.isHelpModalOpen();
   }
 
+  public openFloatingHelpCoach(options?: { initialQuestion?: string; autoSend?: boolean }): void {
+    this.helpModals.openFloatingHelpCoach(options);
+  }
+
+  public closeFloatingHelpCoach(): void {
+    this.helpModals.closeFloatingHelpCoach();
+  }
+
+  public isFloatingHelpCoachOpen(): boolean {
+    return this.helpModals.isFloatingHelpCoachOpen();
+  }
+
   public startGuidedTour(startIndex = 0): void {
     this.helpModals.startGuidedTour(startIndex);
   }
@@ -2472,6 +2485,7 @@ export class MeshEditorApp {
   public refreshAIEndpointBadge(): void {
     this.aiAgentUI.refreshAIEndpointBadge();
     this.riggingUI?.updateRiggingUI();
+    this.helpModals.helpCoach.refreshContextUI();
   }
 
   public refreshAITokenUsageUI(): void {

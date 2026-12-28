@@ -49,8 +49,15 @@ export class AIAgentUIService {
 
   public renderAISkills(): void {
     const skillsList = this.app.getElement<HTMLElement>('aiSkillsList');
-    if (!skillsList) return;
+    const countEl = this.app.getElement<HTMLElement>('aiSkillsCount');
     const skills = this.app.service.aiAgent.getSkills();
+    const updateSkillCount = () => {
+      if (!countEl) return;
+      const current = this.app.service.aiAgent.getSkills();
+      countEl.textContent = `(${current.filter((s) => s.enabled).length} / ${current.length} enabled)`;
+    };
+    updateSkillCount();
+    if (!skillsList) return;
     skillsList.innerHTML = '';
     for (const skill of skills) {
       const checked = skill.enabled;
@@ -79,6 +86,7 @@ export class AIAgentUIService {
         checkbox?.addEventListener('change', () => {
           this.app.service.aiAgent.setSkillEnabled(skill.id, !!checkbox.checked);
           this.syncPipelineCardsToCustom();
+          updateSkillCount();
         });
       }
       skillsList.appendChild(label);

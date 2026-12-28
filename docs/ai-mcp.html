@@ -73,6 +73,7 @@
           <a href="#ai-asset-pack" class="subnav-pill">AI Asset Pack</a>
           <a href="#ai-parametric-generator" class="subnav-pill">AI Parametric Generator</a>
           <a href="#ai-game-readiness" class="subnav-pill">AI Game-Readiness</a>
+          <a href="#ai-help-coach" class="subnav-pill">AI Help Coach</a>
           <a href="#ai-material-assistant" class="subnav-pill">AI Material Assistant</a>
           <a href="#llm-integrations" class="subnav-pill">6 LLM APIs &amp; Local Models</a>
           <a href="#mcp-integration" class="subnav-pill">Live MCP Server</a>
@@ -110,6 +111,10 @@
             <li>
               <strong>Game-Engine Preflight Audit &amp; Visual Critique (AI Game-Readiness Review):</strong>
               Score any asset 0&ndash;100 against Mobile/WebGL, Unity/Godot, PC/Console, VR/Quest, or UGC budgets, apply 1-click automated fixes, and run a 4-angle + wireframe AI technical art critique with 1-click <em>Fix with AI Agent</em> actions.
+            </li>
+            <li>
+              <strong>Interactive Workflow Guidance &amp; Prompt Insertion (AI Help Coach):</strong>
+              Ask how to accomplish any 3D task inside <strong>Help &rarr; Ask AI Coach</strong> (or pop out the draggable <strong>Floating AI Coach</strong>) to get live-scene-aware multi-step checklists, open tools/modals, spotlight UI controls, and click <strong>Insert Prompt</strong> or <strong>Insert &amp; Run</strong> directly into 10 promptable tools.
             </li>
             <li>
               <strong>AI Material Assistant (Material Panel &rarr; AI Assist):</strong>
@@ -745,6 +750,69 @@
               <span class="card-tag">4-View Vision</span>
               <span class="card-tag">Fix with AI Agent</span>
               <span class="card-tag">modeler_game_readiness_audit</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+
+    <!-- =========================================================================
+         AI HELP COACH & FLOATING WORKFLOW GUIDE
+         ========================================================================= -->
+    <section id="ai-help-coach" class="section" style="border-top: 1px solid var(--border-color);">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-tag">AI Help Coach &bull; Help (?) &rarr; Ask AI Coach</span>
+          <h2 class="section-title">Turn Any 3D Goal into an Interactive, Executable Tool Flow.</h2>
+          <p class="section-desc">
+            Embedded inside the Help Assistant and poppable as a draggable, collapsible <strong>Floating AI Coach</strong> beside your 3D viewport, the AI Help Coach knows all 30 registered tools, curated workflows, and your live scene state&mdash;so it can explain the right path, highlight UI controls, and insert or run tailored prompts directly in the target studio.
+          </p>
+        </div>
+
+        <div class="ai-feature-card-grid">
+          <div class="feature-card">
+            <div class="card-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"></path></svg>
+            </div>
+            <h3 class="card-title">Auto-Synced Studio Knowledge &amp; Live Scene Context</h3>
+            <p class="card-desc">
+              Instead of relying on stale static docs, <code>HelpCoachService</code> builds a compact runtime index from <code>app.editorTools</code>, injects the top matching tool guides and workflows per query, and optionally attaches your live scene snapshot (mesh count, selected mesh, triangles, rig &amp; animation clips). Works across all configured cloud or local LLM providers, with instant offline local matching when no LLM is connected.
+            </p>
+            <div class="card-tags">
+              <span class="card-tag">30 Tools Auto-Indexed</span>
+              <span class="card-tag">Scene-Aware Toggle</span>
+              <span class="card-tag">Offline Fallback</span>
+            </div>
+          </div>
+
+          <div class="feature-card">
+            <div class="card-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+            </div>
+            <h3 class="card-title">1-Click Insert Prompt &amp; Optional Insert &amp; Run</h3>
+            <p class="card-desc">
+              For prompt-driven tools, the coach displays ready-to-use tailored prompts with <strong>Copy</strong>, <strong>Insert Prompt</strong> (opens the tool, activates its sub-tab/mode, fills &amp; focuses the input), and optional <strong>Insert &amp; Run</strong> across 10 studios: <strong>AI Mesh Agent</strong>, <strong>AI Parametric Generator</strong>, <strong>AI Asset Pack</strong>, <strong>Material AI</strong>, <strong>AI Texture Generator</strong>, <strong>AI Shader Studio</strong>, <strong>Keyframe Animator</strong>, <strong>Character Animation</strong>, <strong>AI Game-Readiness</strong>, and <strong>3D Text</strong>.
+            </p>
+            <div class="card-tags">
+              <span class="card-tag">10 Prompt Targets</span>
+              <span class="card-tag">Sub-Tab Auto-Switch</span>
+              <span class="card-tag">Insert &amp; Run</span>
+            </div>
+          </div>
+
+          <div class="feature-card">
+            <div class="card-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="22" y1="12" x2="18" y2="12"></line><line x1="6" y1="12" x2="2" y2="12"></line><line x1="12" y1="6" x2="12" y2="2"></line><line x1="12" y1="22" x2="12" y2="18"></line></svg>
+            </div>
+            <h3 class="card-title">Floating Coach Popover &amp; Live UI Spotlight</h3>
+            <p class="card-desc">
+              Click <strong>Floating AI Coach</strong> in the Help header, <strong>Ask AI Coach</strong> inside any tool&rsquo;s <code>?</code> help popup, or execute any workflow step to float the coach next to your 3D viewport with checkable steps, <strong>Show in UI</strong> spotlight highlights, and seamless docking back into the Help Hub.
+            </p>
+            <div class="card-tags">
+              <span class="card-tag">Draggable Floating UI</span>
+              <span class="card-tag">Live UI Spotlight</span>
+              <span class="card-tag">Per-Tool ? Launch</span>
             </div>
           </div>
         </div>
