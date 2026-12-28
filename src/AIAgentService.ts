@@ -24,6 +24,11 @@ import * as earcutModule from 'earcut';
 const earcut: any = (earcutModule as any).default || earcutModule;
 import { MeshEditorService } from './MeshEditorService';
 import {
+  extractSharedMeshNamePrefix,
+  isEditOnlyDescription,
+  SemanticSceneNameCandidate,
+} from './utils/sceneNameUtils';
+import {
   ActionRecord,
   AI3DPipelineId,
   AIAgentChatMessage,
@@ -1748,7 +1753,7 @@ export class AIAgentService {
       }
 
       const isSplat = isGaussianSplatMesh(m);
-      const triangles = isSplat ? 0 : Math.floor(m.getTotalIndices() / 3);
+      const triangles = isSplat ? 0 : this.service.getMeshTriangleCount(m);
       const splatCount = isSplat ? getSplatCount(m as any) : 0;
       const volumeApprox = Math.max(1e-6, Math.abs(size.x * size.y * size.z));
 
@@ -2421,6 +2426,7 @@ ${executionRulesSection}`;
     if (createdNewMesh && (this.service.selectedNodes.length > 0 || this.service.selectedMesh !== null)) {
       this.service.selectNodes([]);
     }
+    this.service.updateStats();
     return result;
   }
 
@@ -2949,7 +2955,7 @@ ${executionRulesSection}`;
     const countMeshTris = (m: Mesh): number =>
       !m || m.isDisposed() || this.service.isEditorHelper(m) || isGaussianSplatMesh(m)
         ? 0
-        : Math.floor(m.getTotalIndices() / 3);
+        : this.service.getMeshTriangleCount(m);
     const preRunTriangles = Array.from(meshesBeforeRun).reduce((sum, m) => sum + countMeshTris(m), 0);
     const collectPolyStats = (onlyNew: boolean) => {
       const items: Array<{ mesh: Mesh; name: string; triangles: number }> = [];
@@ -2958,7 +2964,7 @@ ${executionRulesSection}`;
           continue;
         }
         if (onlyNew && meshesBeforeRun.has(m)) continue;
-        const tris = Math.floor(m.getTotalIndices() / 3);
+        const tris = this.service.getMeshTriangleCount(m);
         items.push({ mesh: m, name: m.name, triangles: tris });
       }
       items.sort((a, b) => b.triangles - a.triangles);
@@ -3565,6 +3571,9 @@ Fix EVERY issue listed above NOW using the appropriate \`modeler_*\` tools:
       const newlyCreatedMeshes = Array.from(meshesAfterRun).filter((m) => !meshesBeforeRun.has(m));
 
       if (newlyCreatedMeshes.length > 0) {
+        if (this.service.isDefaultSceneName()) {
+          this.applySemanticSceneNameForRun(rawPrompt, executedSteps, newlyCreatedMeshes);
+        }
         this.service.selectNodes([]);
         this.service.focusOnAll();
       }
@@ -3601,6 +3610,10 @@ Fix EVERY issue listed above NOW using the appropriate \`modeler_*\` tools:
       return assistantMsg;
     } catch (err: any) {
       closeCapture();
+      if (executedSteps.length > 0) {
+        this.service.updateStats();
+        this.service.events.onSceneModified?.();
+      }
       this.service.events.onStatusChanged?.('Ready', false);
       this.service.events.onToast?.(`AI Agent error: ${err?.message || err}`, 'error');
       throw err;
@@ -3621,6 +3634,74 @@ Fix EVERY issue listed above NOW using the appropriate \`modeler_*\` tools:
         (this.service as any).clearModel = originalClearModel;
       }
     }
+  }
+
+  private applySemanticSceneNameForRun(
+    rawPrompt: string,
+    executedSteps: AIAgentToolExecutionStep[],
+    newlyCreatedMeshes: Mesh[]
+  ): void {
+    const candidates: SemanticSceneNameCandidate[] = [];
+
+    // 1. Explicit asset name from planning or neural 3D generation steps (0 extra tokens)
+    for (const step of executedSteps) {
+      if (step.isError || !step.args || typeof step.args !== 'object') continue;
+      if (step.toolName === 'modeler_plan_model' && typeof step.args.assetName === 'string') {
+        candidates.push({ text: step.args.assetName, stripLeadingPromptVerbs: false });
+      } else if (
+        step.toolName === 'modeler_generate_neural_mesh' &&
+        typeof step.args.name === 'string'
+      ) {
+        candidates.push({ text: step.args.name, stripLeadingPromptVerbs: false });
+      }
+    }
+
+    // 2. Concise script description from modeler_execute_babylon_code (skip edit/fix-only descriptions)
+    for (const step of executedSteps) {
+      if (step.isError || !step.args || typeof step.args !== 'object') continue;
+      if (
+        step.toolName === 'modeler_execute_babylon_code' &&
+        typeof step.args.description === 'string' &&
+        !isEditOnlyDescription(step.args.description)
+      ) {
+        candidates.push({ text: step.args.description, stripLeadingPromptVerbs: true });
+      }
+    }
+
+    // 3. User's original prompt (cleaned of leading command verbs / articles)
+    if (rawPrompt) {
+      candidates.push({ text: rawPrompt, stripLeadingPromptVerbs: true });
+    }
+
+    // 4. Shared root TransformNode name if all created meshes belong to one named root
+    const topRoots = new Set<string>();
+    for (const m of newlyCreatedMeshes) {
+      if (!m || m.isDisposed()) continue;
+      let curr: any = m.parent;
+      let top: any = null;
+      while (curr && !curr.isDisposed?.()) {
+        if (!this.service.isEditorHelper(curr) && curr.name && curr.name !== '__root__') {
+          top = curr;
+        }
+        curr = curr.parent;
+      }
+      if (top?.name) topRoots.add(String(top.name));
+    }
+    if (topRoots.size === 1) {
+      const [onlyRootName] = Array.from(topRoots);
+      candidates.push({ text: onlyRootName, stripLeadingPromptVerbs: false });
+    }
+
+    // 5. Shared prefix of created mesh names or single created mesh name
+    const meshNames = newlyCreatedMeshes
+      .filter((m) => m && !m.isDisposed() && m.name && m.name !== '__root__')
+      .map((m) => m.name);
+    const sharedPrefix = extractSharedMeshNamePrefix(meshNames);
+    if (sharedPrefix) {
+      candidates.push({ text: sharedPrefix, stripLeadingPromptVerbs: false });
+    }
+
+    this.service.suggestSceneNameIfDefault(candidates);
   }
 
   private registerUndoRedoRecord(
@@ -3683,6 +3764,7 @@ Fix EVERY issue listed above NOW using the appropriate \`modeler_*\` tools:
           }
         }
         this.service.selectNodes([]);
+        this.service.updateStats();
         this.service.events.onSceneModified?.();
       },
       redo: () => {
@@ -3713,6 +3795,7 @@ Fix EVERY issue listed above NOW using the appropriate \`modeler_*\` tools:
           }
         }
         this.service.selectNodes([]);
+        this.service.updateStats();
         this.service.events.onSceneModified?.();
       },
     });

@@ -78,6 +78,10 @@ import { CharacterAnimationService } from './animation/CharacterAnimationLibrary
 import { ColladaConverter } from './loaders/ColladaConverter';
 import { createProceduralEnvironmentTexture } from './utils/proceduralEnvironment';
 import { serializeJsonToBlob } from './utils/jsonBlobSerializer';
+import {
+  pickSemanticSceneName,
+  SemanticSceneNameCandidate,
+} from './utils/sceneNameUtils';
 import { GridMaterial, TerrainMaterial } from '@babylonjs/materials';
 import { GLTF2Export, OBJExport, RegisterEXT_texture_webp, STLExport } from '@babylonjs/serializers';
 import { DataWriter } from '@babylonjs/serializers/glTF/2.0/dataWriter';
@@ -509,6 +513,26 @@ export class MeshEditorService {
 
   public getSceneName(): string {
     return this.sceneName;
+  }
+
+  public isDefaultSceneName(): boolean {
+    const trimmed = (this.sceneName || '').trim().toLowerCase();
+    return !trimmed || trimmed === MeshEditorService.DEFAULT_SCENE_NAME;
+  }
+
+  public suggestSceneNameIfDefault(
+    candidates:
+      | string
+      | Array<string | SemanticSceneNameCandidate | null | undefined>,
+    maxLength: number = 40
+  ): string | null {
+    if (!this.isDefaultSceneName()) return null;
+    const list = Array.isArray(candidates) ? candidates : [candidates];
+    const suggested = pickSemanticSceneName(list, maxLength);
+    if (!suggested || suggested === MeshEditorService.DEFAULT_SCENE_NAME) {
+      return null;
+    }
+    return this.setSceneName(suggested, { markCustom: true });
   }
 
   public isSceneDirty(): boolean {
@@ -1999,8 +2023,8 @@ export class MeshEditorService {
     const meshes = this.importedMeshes.length > 0 ? this.importedMeshes : this.scene.meshes;
     for (let i = 0; i < meshes.length; i++) {
       const m = meshes[i];
-      if (!m || m.isDisposed() || this.isEditorHelper(m) || isGaussianSplatMesh(m)) continue;
-      total += Math.floor((m.getTotalIndices ? m.getTotalIndices() : 0) / 3);
+      if (!m || m.isDisposed() || this.isEditorHelper(m) || this.isGizmoMesh(m)) continue;
+      total += this.getMeshTriangleCount(m);
     }
     return total;
   }
@@ -13637,13 +13661,58 @@ export class MeshEditorService {
     }
   }
 
+  public getMeshTriangleCount(mesh: AbstractMesh | null | undefined): number {
+    if (!mesh || mesh.isDisposed?.()) return 0;
+    if (isGaussianSplatMesh(mesh)) return 0;
+    if (mesh instanceof LinesMesh) return 0;
+    const className = typeof mesh.getClassName === 'function' ? mesh.getClassName() : '';
+    if (className === 'LinesMesh' || className === 'DashedLinesMesh') return 0;
+
+    const idxCount = typeof mesh.getTotalIndices === 'function' ? mesh.getTotalIndices() : 0;
+    const vertCount = typeof mesh.getTotalVertices === 'function' ? mesh.getTotalVertices() : 0;
+    const baseTris = idxCount > 0 ? Math.floor(idxCount / 3) : Math.floor(vertCount / 3);
+    if (baseTris <= 0) return 0;
+
+    const thinCount =
+      typeof (mesh as any).thinInstanceCount === 'number' ? (mesh as any).thinInstanceCount : 0;
+    return thinCount > 0 ? baseTris * thinCount : baseTris;
+  }
+
   public updateStats(): void {
-    const count = this.importedMeshes.length;
+    const counted = new Set<AbstractMesh>();
+    let count = 0;
     let totalPolys = 0;
+
     for (const m of this.importedMeshes) {
-      if (isGaussianSplatMesh(m)) continue;
-      totalPolys += Math.floor((m.getTotalIndices ? m.getTotalIndices() : 0) / 3);
+      if (!m || m.isDisposed?.() || counted.has(m)) continue;
+      counted.add(m);
+      count++;
+      totalPolys += this.getMeshTriangleCount(m);
     }
+
+    // Also include live, enabled user meshes in the scene that were not pushed into
+    // importedMeshes (such as InstancedMesh instances created by procedural scripts).
+    if (this.scene && Array.isArray(this.scene.meshes)) {
+      for (const m of this.scene.meshes) {
+        if (
+          !m ||
+          counted.has(m) ||
+          m.isDisposed?.() ||
+          !m.isEnabled?.() ||
+          this.isEditorHelper(m) ||
+          this.isGizmoMesh(m)
+        ) {
+          continue;
+        }
+        const tris = this.getMeshTriangleCount(m);
+        if (tris > 0 || isGaussianSplatMesh(m)) {
+          counted.add(m);
+          count++;
+          totalPolys += tris;
+        }
+      }
+    }
+
     this.cachedTotalScenePolys = totalPolys;
     this.events.onStatsUpdated?.(count, totalPolys);
   }

@@ -754,13 +754,20 @@ export class AssetPackRunner {
     }
 
     // Check per-asset polygon count and optionally apply Strict Auto-Decimate on final commit
+    const countMeshTriangles = (m: Mesh): number => {
+      if (typeof service.getMeshTriangleCount === 'function') {
+        return service.getMeshTriangleCount(m);
+      }
+      const idx = m.getTotalIndices();
+      return idx > 0 ? Math.floor(idx / 3) : Math.floor(m.getTotalVertices() / 3);
+    };
     const measureAssetPolys = (meshes: Mesh[]) => {
       const stats = meshes
         .filter((m) => !m.isDisposed())
         .map((m) => ({
           mesh: m,
           name: m.name,
-          triangles: Math.floor(m.getTotalIndices() / 3),
+          triangles: countMeshTriangles(m),
         }))
         .sort((a, b) => b.triangles - a.triangles);
       const total = stats.reduce((sum, item) => sum + item.triangles, 0);
@@ -862,8 +869,16 @@ export class AssetPackRunner {
     // Reflow Row/Shelf-Packing across all committed pack assets
     this.reflowLayout(app, plan.slots, settings);
 
+    service.suggestSceneNameIfDefault?.([
+      { text: plan.packName, stripLeadingPromptVerbs: false },
+      { text: plan.styleBible?.styleName, stripLeadingPromptVerbs: false },
+      { text: slot.name, stripLeadingPromptVerbs: false },
+    ]);
+
+    service.updateStats?.();
     app.updateOutliner?.();
     app.updateSceneGUI?.();
+    service.events?.onSceneModified?.();
     this.callbacks.onSlotUpdate?.(slot);
     this.log(
       `Committed "${slot.name}" (${totalTriangles.toLocaleString()} tris, ${width}×${height}×${depth}m).`,
@@ -896,9 +911,17 @@ export class AssetPackRunner {
       return false;
     }
 
+    const getTris = (m: Mesh): number => {
+      if (typeof app?.service?.getMeshTriangleCount === 'function') {
+        return app.service.getMeshTriangleCount(m);
+      }
+      const idx = m.getTotalIndices();
+      return idx > 0 ? Math.floor(idx / 3) : Math.floor(m.getTotalVertices() / 3);
+    };
+
     const stats = meshes
       .filter((m) => m && !m.isDisposed())
-      .map((m) => ({ mesh: m, name: m.name, triangles: Math.floor(m.getTotalIndices() / 3) }))
+      .map((m) => ({ mesh: m, name: m.name, triangles: getTris(m) }))
       .sort((a, b) => b.triangles - a.triangles);
 
     const beforeTotal = stats.reduce((sum, item) => sum + item.triangles, 0);
@@ -920,7 +943,7 @@ export class AssetPackRunner {
       if (meshTarget >= item.triangles) continue;
       try {
         await sculptController.retopologizeMesh(item.mesh, meshTarget);
-        const afterMeshTris = Math.floor(item.mesh.getTotalIndices() / 3);
+        const afterMeshTris = getTris(item.mesh);
         if (afterMeshTris < item.triangles) {
           anyReduced = true;
         }
@@ -932,7 +955,7 @@ export class AssetPackRunner {
     if (anyReduced) {
       const afterTotal = meshes
         .filter((m) => m && !m.isDisposed())
-        .reduce((sum, m) => sum + Math.floor(m.getTotalIndices() / 3), 0);
+        .reduce((sum, m) => sum + getTris(m), 0);
       this.log(
         `Strict polygon budget: auto-decimated "${assetName}" from ${beforeTotal.toLocaleString()} to ${afterTotal.toLocaleString()} tris (limit: ${maxPolygons.toLocaleString()}).`,
         'info'
@@ -965,15 +988,23 @@ export class AssetPackRunner {
         policy
       );
       if (reduced) {
-        slot.triangles = childMeshes.reduce((sum, m) => sum + Math.floor(m.getTotalIndices() / 3), 0);
+        slot.triangles = childMeshes.reduce((sum, m) => {
+          if (typeof app?.service?.getMeshTriangleCount === 'function') {
+            return sum + app.service.getMeshTriangleCount(m);
+          }
+          const idx = m.getTotalIndices();
+          return sum + (idx > 0 ? Math.floor(idx / 3) : Math.floor(m.getTotalVertices() / 3));
+        }, 0);
         this.reflowLayout(app, plan.slots, settings);
       }
     }
 
     slot.status = 'done';
     slot.error = undefined;
+    app?.service?.updateStats?.();
     app.updateOutliner?.();
     app.updateSceneGUI?.();
+    app?.service?.events?.onSceneModified?.();
     this.callbacks.onSlotUpdate?.(slot);
   }
 
@@ -1097,8 +1128,10 @@ export class AssetPackRunner {
     slot.meshCount = undefined;
 
     if (updateUI) {
+      service.updateStats?.();
       app.updateOutliner?.();
       app.updateSceneGUI?.();
+      service.events?.onSceneModified?.();
     }
     return true;
   }
@@ -1118,8 +1151,10 @@ export class AssetPackRunner {
       }
     }
     this.packAnchor = null;
+    app?.service?.updateStats?.();
     app.updateOutliner?.();
     app.updateSceneGUI?.();
+    app?.service?.events?.onSceneModified?.();
     return removed;
   }
 

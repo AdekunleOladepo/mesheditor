@@ -921,7 +921,7 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
                 !context.service.isEditorHelper(m) &&
                 !isGaussianSplatMesh(m)
               ) {
-                newTris += Math.floor(m.getTotalIndices() / 3);
+                newTris += context.service.getMeshTriangleCount(m);
               }
             }
             return maxPolygonsBudget - newTris;
@@ -991,7 +991,7 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
             seenNewMeshIds.add(m.uniqueId);
             newActiveMeshes.push(m);
           }
-          if (!isSplat && Math.floor(m.getTotalIndices() / 3) === 0) {
+          if (!isSplat && context.service.getMeshTriangleCount(m) === 0) {
             emptyNewMeshes.push(m.name);
           }
           if (!isSplat && m.material instanceof StandardMaterial) {
@@ -1014,7 +1014,7 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
     const meshPolyStats = budgetMeshes
       .map((m) => ({
         name: m.name,
-        triangles: isGaussianSplatMesh(m) ? 0 : Math.floor(m.getTotalIndices() / 3),
+        triangles: context.service.getMeshTriangleCount(m),
       }))
       .sort((a, b) => b.triangles - a.triangles);
     const totalTriangles = meshPolyStats.reduce((sum, item) => sum + item.triangles, 0);
@@ -1074,7 +1074,7 @@ export class ExecuteBabylonCodeTool extends AbstractTool {
       .slice(0, 40)
       .map((m) => {
         const b = meshBoundsMap.get(m.uniqueId);
-        const tris = isGaussianSplatMesh(m) ? 0 : Math.floor(m.getTotalIndices() / 3);
+        const tris = context.service.getMeshTriangleCount(m);
         return b
           ? {
               name: m.name,

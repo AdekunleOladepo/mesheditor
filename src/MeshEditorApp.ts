@@ -395,6 +395,7 @@ export class MeshEditorApp {
       },
       onSceneModified: () => {
         this.service.markRenderDirty();
+        this.service.updateStats();
         this.updateOutliner();
         if (!this.isDraggingGuiSlider) {
           this.updateSceneGUI();

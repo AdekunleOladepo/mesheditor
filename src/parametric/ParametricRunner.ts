@@ -323,6 +323,7 @@ export class ParametricRunner {
       if (Array.isArray(service.importedMeshes)) {
         service.importedMeshes = service.importedMeshes.filter((m: any) => !m.isDisposed());
       }
+      service.updateStats?.();
       throw err;
     }
 
@@ -341,6 +342,15 @@ export class ParametricRunner {
 
     if (newMeshes.length === 0) {
       throw new Error(`Parametric script "${blueprint.name}" produced no visible meshes.`);
+    }
+
+    // Ensure every new mesh is registered in service.importedMeshes
+    if (Array.isArray(service.importedMeshes)) {
+      for (const m of newMeshes) {
+        if (!service.importedMeshes.includes(m)) {
+          service.importedMeshes.push(m);
+        }
+      }
     }
 
     // Dispose old children only AFTER the new build succeeded (atomic swap!)
@@ -369,8 +379,13 @@ export class ParametricRunner {
         maxY = Math.max(maxY, bb.maximumWorld.y);
         maxZ = Math.max(maxZ, bb.maximumWorld.z);
       }
-      const idxCount = m.getTotalIndices();
-      totalTriangles += idxCount > 0 ? Math.floor(idxCount / 3) : Math.floor(m.getTotalVertices() / 3);
+      totalTriangles +=
+        typeof service.getMeshTriangleCount === 'function'
+          ? service.getMeshTriangleCount(m)
+          : (() => {
+              const idxCount = m.getTotalIndices();
+              return idxCount > 0 ? Math.floor(idxCount / 3) : Math.floor(m.getTotalVertices() / 3);
+            })();
     }
 
     const centerX = Number.isFinite(minX) ? (minX + maxX) * 0.5 : 0;
@@ -429,6 +444,12 @@ export class ParametricRunner {
       this.activeRootUniqueId = rootNode.uniqueId;
     }
 
+    service.suggestSceneNameIfDefault?.([
+      { text: blueprint.name, stripLeadingPromptVerbs: false },
+      { text: blueprint.description, stripLeadingPromptVerbs: true },
+    ]);
+
+    service.updateStats?.();
     app.updateOutliner?.();
     app.updateSceneGUI?.();
     app.updateMeshGUI?.();
