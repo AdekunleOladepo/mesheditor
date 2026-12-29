@@ -1,6 +1,7 @@
 # 3D Mesh Editor
 
 [![Homepage](https://img.shields.io/badge/Homepage-peer2p.github.io%2Fmesheditor-0969da?logo=githubpages&logoColor=white)](https://peer2p.github.io/mesheditor/)
+[![YouTube Product Video](https://img.shields.io/badge/YouTube-Product%20Video-FF0000?logo=youtube&logoColor=white)](https://www.youtube.com/watch?v=3mTGwXzaGXI)
 [![Developer Docs](https://img.shields.io/badge/Docs-Developer%20%26%20SDK-8957e5)](https://peer2p.github.io/mesheditor/docs.html)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0-blue?logo=typescript)](https://www.typescriptlang.org/)
@@ -11,7 +12,19 @@
 [![Published on webcomponents.org](https://img.shields.io/badge/webcomponents.org-published-blue.svg)](https://www.webcomponents.org/element/mesheditor)
 [![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/peer2p/mesheditor)
 
-**Homepage & Live Web App:** [https://peer2p.github.io/mesheditor/](https://peer2p.github.io/mesheditor/) · **Deploy Guide:** [deploy.html](https://peer2p.github.io/mesheditor/deploy.html) · **Developer Docs & SDK:** [docs.html](https://peer2p.github.io/mesheditor/docs.html)
+**Homepage & Live Web App:** [https://peer2p.github.io/mesheditor/](https://peer2p.github.io/mesheditor/) · **Product Video:** [Watch on YouTube](https://www.youtube.com/watch?v=3mTGwXzaGXI) · **Deploy Guide:** [deploy.html](https://peer2p.github.io/mesheditor/deploy.html) · **Developer Docs & SDK:** [docs.html](https://peer2p.github.io/mesheditor/docs.html)
+
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=3mTGwXzaGXI" target="_blank" rel="noopener noreferrer">
+    <img src="https://img.youtube.com/vi/3mTGwXzaGXI/maxresdefault.jpg" alt="Watch the Mesh Editor Product & AI Capabilities Showcase on YouTube" width="760" />
+  </a>
+  <br />
+  <sub>
+    ▶ <strong><a href="https://www.youtube.com/watch?v=3mTGwXzaGXI">Watch the Mesh Editor Product &amp; AI Capabilities Showcase on YouTube</a></strong>
+    &nbsp;·&nbsp;
+    More workflows &amp; demos on <a href="https://www.youtube.com/@mesh-editor">@mesh-editor</a>
+  </sub>
+</p>
 
 A free, open-source 3D modeling studio and mesh manipulation workbench built with **TypeScript** and **Babylon.js 9.x**. Works 100% client-side across **Desktop, Tablet & Mobile Touch Devices** with optional **Bring-Your-Own-AI (BYO-AI)** and **Live MCP** integration:
 
