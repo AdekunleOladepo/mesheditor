@@ -400,6 +400,7 @@ export class MeshEditorApp {
         this.updateGaussianSplatUI();
         this.updateMiniCadUI();
         this.updateNodeGraphUI();
+        this.updateParametricGeneratorUI();
         const statsSelection = this.getElement<HTMLElement>('statsSelection');
         if (statsSelection) {
           statsSelection.textContent = activeMesh
@@ -436,6 +437,7 @@ export class MeshEditorApp {
         this.updateGaussianSplatUI();
         this.updateMiniCadUI();
         this.updateNodeGraphUI();
+        this.updateParametricGeneratorUI();
         this.renderPathExtrusionUI();
         const statsSelection = this.getElement<HTMLElement>('statsSelection');
         if (statsSelection) {
@@ -2817,6 +2819,10 @@ export class MeshEditorApp {
 
   public updateNodeGraphUI(): void {
     this.getToolByName('node_graph_studio')?.onUpdateUI?.(this);
+  }
+
+  public updateParametricGeneratorUI(): void {
+    this.getToolByName('parametric_generator')?.onUpdateUI?.(this);
   }
 
   public initTexturePaintUI(): void {

@@ -690,6 +690,219 @@ describe('AI Parametric Generator (Prompt-to-Sliders)', () => {
       engine.dispose();
     }
   });
+
+  it('parses dual-block (json + javascript) and malformed LLM blueprint replies resiliently', () => {
+    // 1. Preferred 2-block format with <think> reasoning preamble containing braces
+    const dualBlockReply = `<think>I should expose {length, archHeight} controls for the bridge.</think>
+Here is your blueprint:
+\`\`\`json
+{
+  "name": "Wooden Bridge",
+  "description": "Modular plank bridge with arch control.",
+  "category": "Architecture",
+  "parameters": [
+    { "key": "length", "label": "Length", "type": "number", "default": 4.0, "min": 2.0, "max": 12.0, "step": 0.5, },
+  ],
+  "presets": [
+    { "name": "Short", "values": { "length": 3.0 } },
+  ],
+}
+\`\`\`
+
+\`\`\`javascript
+const deck = MeshBuilder.CreateBox("bridge_deck", { width: params.length, height: 0.2, depth: 1.5 }, scene);
+deck.position.y = 0.1;
+return "Built bridge";
+\`\`\``;
+    const bpDual = parseParametricBlueprintResponse(dualBlockReply);
+    expect(bpDual.name).toBe('Wooden Bridge');
+    expect(bpDual.parameters).toHaveLength(1);
+    expect(bpDual.code).toContain('MeshBuilder.CreateBox("bridge_deck"');
+
+    // 2. JSON with raw unescaped newlines, comments, trailing commas, and invalid \' / \d escapes inside "code"
+    const rawNewlinesReply = `\`\`\`json
+{
+  // blueprint header
+  "name": "Stone Pillar",
+  "description": "Column with multi-line unescaped code",
+  "category": "Architecture",
+  "parameters": [
+    { "key": "height", "label": "Height", "type": "number", "default": 3.0, "min": 1.0, "max": 8.0, },
+  ],
+  "code": "const name = \\'pillar_1\\'.replace(/\\d+/, '2');
+const c = MeshBuilder.CreateCylinder(name, { diameter: 0.8, height: params.height }, scene);
+c.position.y = params.height * 0.5;
+return 'Built pillar';"
+}
+\`\`\``;
+    const bpNewlines = parseParametricBlueprintResponse(rawNewlinesReply);
+    expect(bpNewlines.name).toBe('Stone Pillar');
+    expect(bpNewlines.code).toContain('CreateCylinder');
+
+    // 3. Backtick template literal used for "code"
+    const backtickReply = `{
+  "name": "Campfire Ring",
+  "description": "Ring of stones",
+  "category": "Props",
+  "parameters": [
+    { "key": "stones", "label": "Stone Count", "type": "integer", "default": 8, "min": 4, "max": 16 }
+  ],
+  "code": \`
+    for (let i = 0; i < params.stones; i++) {
+      const s = MeshBuilder.CreateBox("stone_" + i, { size: 0.3 }, scene);
+      s.position.y = 0.15;
+    }
+    return "Built ring";
+  \`
+}`;
+    const bpBacktick = parseParametricBlueprintResponse(backtickReply);
+    expect(bpBacktick.name).toBe('Campfire Ring');
+    expect(bpBacktick.code).toContain('CreateBox("stone_" + i');
+
+    // 4. Unescaped double quotes inside "code" string
+    const unescapedQuotesReply = `{
+  "name": "Crate Box",
+  "description": "Simple crate",
+  "category": "Props",
+  "parameters": [
+    { "key": "size", "label": "Size", "type": "number", "default": 1.2, "min": 0.5, "max": 3.0 }
+  ],
+  "code": "const b = MeshBuilder.CreateBox("crate_box", { size: params.size }, scene); b.position.y = params.size * 0.5; return "done";"
+}`;
+    const bpQuotes = parseParametricBlueprintResponse(unescapedQuotesReply);
+    expect(bpQuotes.name).toBe('Crate Box');
+    expect(bpQuotes.code).toContain('CreateBox("crate_box"');
+
+    // 5. Wrapped blueprint object + keyed parameter map + unclosed trailing fence
+    const wrappedUnclosedReply = `\`\`\`json
+{
+  "blueprint": {
+    "name": "Lantern",
+    "parameters": {
+      "radius": { "label": "Radius", "type": "number", "default": 0.4, "min": 0.1, "max": 1.5 }
+    },
+    "script": "const s = MeshBuilder.CreateSphere('lantern', { diameter: params.radius * 2 }, scene); s.position.y = params.radius; return 'ok';"
+  }
+}`;
+    const bpWrapped = parseParametricBlueprintResponse(wrappedUnclosedReply);
+    expect(bpWrapped.name).toBe('Lantern');
+    expect(bpWrapped.parameters[0].key).toBe('radius');
+    expect(bpWrapped.code).toContain('CreateSphere');
+  });
+
+  it('automatically retries once with formatting repair when initial AI blueprint reply is unparseable', async () => {
+    const { engine, service } = createHeadlessService();
+    try {
+      vi.spyOn(service.aiAgent, 'isAIConfigured').mockReturnValue(true);
+      const chatSpy = vi
+        .spyOn(service.aiAgent, 'sendPlainChat')
+        .mockResolvedValueOnce('Sure! Here is a conceptual overview of a wooden bench without JSON.')
+        .mockResolvedValueOnce(`\`\`\`json
+{
+  "name": "Park Bench",
+  "description": "Wooden slatted park bench",
+  "category": "Furniture",
+  "parameters": [
+    { "key": "width", "label": "Width", "type": "number", "default": 1.8, "min": 1.0, "max": 3.0, "step": 0.1 }
+  ]
+}
+\`\`\`
+\`\`\`javascript
+const seat = MeshBuilder.CreateBox('seat', { width: params.width, height: 0.1, depth: 0.5 }, scene);
+seat.position.y = 0.45;
+return 'Built park bench';
+\`\`\``);
+
+      const runner = new ParametricRunner();
+      const statusUpdates: string[] = [];
+      const bp = await runner.generateBlueprint(
+        { service },
+        {
+          prompt: 'A wooden park bench',
+          onStatus: (msg) => statusUpdates.push(msg),
+        }
+      );
+
+      expect(chatSpy).toHaveBeenCalledTimes(2);
+      expect(statusUpdates.some((s) => /Reformatting/i.test(s))).toBe(true);
+      expect(bp.name).toBe('Park Bench');
+      expect(bp.parameters[0].key).toBe('width');
+      expect(bp.code).toContain("CreateBox('seat'");
+    } finally {
+      service.dispose();
+      engine.dispose();
+    }
+  });
+
+  it('replaces the previous unbaked live parametric model on load without overlapping, preserves baked models, and syncs sliders on selection change', async () => {
+    const { MeshEditorApp } = await import('../../src/MeshEditorApp');
+    const { getMeshEditorTemplate } = await import('../../src/template');
+
+    const engine = new NullEngine();
+    const container = document.createElement('div');
+    container.id = 'app-container-parametric-replace-select';
+    container.innerHTML = getMeshEditorTemplate();
+    document.body.appendChild(container);
+
+    const app = new MeshEditorApp({ container, engine });
+    try {
+      const tool = app.getToolByName('parametric_generator') as ParametricGeneratorEditorTool;
+      app.toggleDialog('dialog-parametric-generator', true);
+
+      const towerBp = PARAMETRIC_STARTER_BLUEPRINTS.find((b) => b.id === 'starter_fantasy_tower')!;
+      const crateBp = PARAMETRIC_STARTER_BLUEPRINTS.find((b) => b.id === 'starter_scifi_crate')!;
+      const treeBp = PARAMETRIC_STARTER_BLUEPRINTS.find((b) => b.id === 'starter_pine_tree')!;
+
+      const getLiveRoots = () =>
+        app.service.scene.transformNodes.filter(
+          (tn) => !tn.isDisposed() && tn.metadata?.isParametricRoot === true
+        );
+
+      // 1. Load Watchtower starter
+      await tool.loadBlueprint(app, towerBp, { buildNow: true, switchToSliders: true });
+      const towerRoot = tool.getRunner().findActiveRootNode(app, towerBp.id)!;
+      expect(towerRoot).toBeTruthy();
+      expect(getLiveRoots()).toHaveLength(1);
+
+      // 2. Load Sci-Fi Crate starter -> must cleanly replace Watchtower instead of overlapping at origin
+      await tool.loadBlueprint(app, crateBp, { buildNow: true, switchToSliders: true });
+      expect(towerRoot.isDisposed()).toBe(true);
+      const liveAfterSwitch = getLiveRoots();
+      expect(liveAfterSwitch).toHaveLength(1);
+      expect(liveAfterSwitch[0].metadata?.parametricBlueprintId).toBe('starter_scifi_crate');
+
+      // 3. Bake Sci-Fi Crate static, then load Pine Tree -> baked Crate must remain intact!
+      const crateRoot = liveAfterSwitch[0];
+      expect(tool.getRunner().bakeAndDetach(app, crateBp.id)).toBe(true);
+      await tool.loadBlueprint(app, treeBp, { buildNow: true, switchToSliders: true });
+      expect(crateRoot.isDisposed()).toBe(false);
+      expect(getLiveRoots()).toHaveLength(1);
+      expect(getLiveRoots()[0].metadata?.parametricBlueprintId).toBe('starter_pine_tree');
+
+      // 4. Add a second live parametric root (replaceActive: false) and verify selection switches sliders!
+      const treeRoot = getLiveRoots()[0];
+      treeRoot.position.set(-4, 0, 0);
+      await tool.loadBlueprint(app, crateBp, { buildNow: true, switchToSliders: true, replaceActive: false });
+      expect(getLiveRoots()).toHaveLength(2);
+      expect(tool.getActiveBlueprint()?.id).toBe('starter_scifi_crate');
+
+      // Click a child mesh of the Pine Tree -> Parametric Generator must switch to Pine Tree!
+      const treeChildMesh = treeRoot.getChildMeshes(false)[0];
+      expect(treeChildMesh).toBeTruthy();
+      app.service.selectNodes([treeChildMesh]);
+      expect(tool.getActiveBlueprint()?.id).toBe('starter_pine_tree');
+      expect(tool.getRunner().getActiveRootUniqueId()).toBe(treeRoot.uniqueId);
+
+      // Adjusting a slider now rebuilds the SELECTED Pine Tree (not the last-created Crate)
+      await tool.setParameterValue(app, 'height', 6.4, true);
+      expect(treeRoot.metadata?.parametricValues?.height).toBe(6.4);
+      expect(treeRoot.position.x).toBeCloseTo(-4, 2);
+    } finally {
+      app.dispose();
+      container.remove();
+      engine.dispose();
+    }
+  });
 });
 
 describe('AI Game-Readiness Review & Auto-Fix', () => {

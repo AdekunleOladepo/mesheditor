@@ -52,6 +52,7 @@ export class ParametricRunner {
 
   /**
    * Generates a new ParametricBlueprint (or refines an existing one) using the configured AI provider.
+   * Automatically performs 1 targeted repair retry if the initial LLM reply is malformed.
    */
   public async generateBlueprint(
     app: any,
@@ -60,6 +61,7 @@ export class ParametricRunner {
       existingBlueprint?: ParametricBlueprint | null;
       referenceImageDataUrl?: string | null;
       referenceImages?: string[];
+      onStatus?: (detail: string) => void;
     }
   ): Promise<ParametricBlueprint> {
     const aiAgent = app?.service?.aiAgent;
@@ -115,7 +117,42 @@ export class ParametricRunner {
         );
       }
 
-      return parseParametricBlueprintResponse(rawReply);
+      try {
+        return parseParametricBlueprintResponse(rawReply);
+      } catch (firstErr: any) {
+        if (controller.signal.aborted || typeof aiAgent.sendPlainChat !== 'function') {
+          throw firstErr;
+        }
+        const errMessage = firstErr?.message || String(firstErr);
+        console.warn(
+          '[ParametricRunner] Initial AI blueprint reply could not be parsed; requesting formatted repair:',
+          errMessage
+        );
+        options.onStatus?.('Reformatting AI blueprint response...');
+
+        const repairPrompt = [
+          `Your previous response could not be parsed (${errMessage}).`,
+          'Re-output the COMPLETE parametric blueprint using ONLY these two fenced blocks and NO other text:',
+          '1. One ```json block containing strict valid JSON with "name", "description", "category", a non-empty "parameters" array, and "presets" (do NOT put "code" inside the JSON, and do NOT include comments or trailing commas).',
+          '2. One ```javascript block containing the complete executable Babylon.js generator script body.',
+        ].join('\n');
+
+        const repairMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ];
+        if (rawReply && rawReply.trim()) {
+          repairMessages.push({ role: 'assistant', content: rawReply.slice(0, 12000) });
+        }
+        repairMessages.push({ role: 'user', content: repairPrompt });
+
+        const repairedReply = await aiAgent.sendPlainChat(
+          repairMessages,
+          controller.signal,
+          'parametric_generator'
+        );
+        return parseParametricBlueprintResponse(repairedReply);
+      }
     } finally {
       if (this.activeAbortController === controller) {
         this.activeAbortController = null;
@@ -189,7 +226,12 @@ export class ParametricRunner {
     app: any,
     blueprint: ParametricBlueprint,
     rawValues: ParametricParamValues,
-    options: { createNewInstance?: boolean; offsetX?: number } = {}
+    options: {
+      createNewInstance?: boolean;
+      offsetX?: number;
+      replaceRootNode?: TransformNode | null;
+      preserveTransform?: boolean;
+    } = {}
   ): Promise<ParametricRebuildResult> {
     let result!: ParametricRebuildResult;
     const run = this.rebuildChain.then(async () => {
@@ -259,7 +301,12 @@ export class ParametricRunner {
     app: any,
     blueprint: ParametricBlueprint,
     rawValues: ParametricParamValues,
-    options: { createNewInstance?: boolean; offsetX?: number }
+    options: {
+      createNewInstance?: boolean;
+      offsetX?: number;
+      replaceRootNode?: TransformNode | null;
+      preserveTransform?: boolean;
+    }
   ): Promise<ParametricRebuildResult> {
     const service = app?.service;
     const scene: Scene | undefined = service?.scene;
@@ -281,13 +328,26 @@ export class ParametricRunner {
         ? coercedValues.seed
         : 42;
 
-    const existingRoot = options.createNewInstance
-      ? null
-      : this.findActiveRootNode(app, blueprint.id);
+    const replaceTarget =
+      !options.createNewInstance &&
+      options.replaceRootNode &&
+      !options.replaceRootNode.isDisposed()
+        ? options.replaceRootNode
+        : null;
 
-    const savedPos = existingRoot ? existingRoot.position.clone() : new Vector3(options.offsetX || 0, 0, 0);
-    const savedRot = existingRoot ? existingRoot.rotation.clone() : Vector3.Zero();
-    const savedScale = existingRoot ? existingRoot.scaling.clone() : Vector3.One();
+    const existingRoot =
+      options.createNewInstance || replaceTarget
+        ? null
+        : this.findActiveRootNode(app, blueprint.id);
+
+    const transformSource =
+      existingRoot || (replaceTarget && options.preserveTransform ? replaceTarget : null);
+
+    const savedPos = transformSource
+      ? transformSource.position.clone()
+      : new Vector3(options.offsetX || 0, 0, 0);
+    const savedRot = transformSource ? transformSource.rotation.clone() : Vector3.Zero();
+    const savedScale = transformSource ? transformSource.scaling.clone() : Vector3.One();
 
     // Snapshot existing scene nodes before running the script
     const meshesBefore = new Set(scene.meshes);
@@ -355,6 +415,13 @@ export class ParametricRunner {
       }
     }
 
+    // Track whether the previous root or any of its children were selected before atomic swap
+    const hadSelectionInPrevious = existingRoot
+      ? this.hasSelectedNodeInside(service, existingRoot)
+      : replaceTarget
+        ? this.hasSelectedNodeInside(service, replaceTarget)
+        : false;
+
     // Dispose old children only AFTER the new build succeeded (atomic swap!)
     if (existingRoot && !existingRoot.isDisposed()) {
       this.disposeNodeChildren(service, existingRoot);
@@ -402,6 +469,10 @@ export class ParametricRunner {
         ? existingRoot
         : new TransformNode(sanitizeBlueprintNodeName(blueprint.name), scene);
 
+    if (existingRoot && existingRoot.metadata?.parametricBlueprintId !== blueprint.id) {
+      rootNode.name = sanitizeBlueprintNodeName(blueprint.name);
+    }
+
     rootNode.parent = null;
     rootNode.position.set(centerX, groundY, centerZ);
     rootNode.rotation.set(0, 0, 0);
@@ -446,6 +517,19 @@ export class ParametricRunner {
       this.activeRootUniqueId = rootNode.uniqueId;
     }
 
+    // Atomically dispose the replaced previous live parametric root AFTER the new one is ready
+    if (replaceTarget && replaceTarget !== rootNode && !replaceTarget.isDisposed()) {
+      this.disposeRootNode(service, replaceTarget);
+    }
+
+    // Keep selection pointing at the valid root node if a disposed node/child was selected
+    if (hadSelectionInPrevious && typeof service.selectNodes === 'function') {
+      const surviving = (service.selectedNodes || []).filter(
+        (n: any) => n && !n.isDisposed?.() && n !== rootNode
+      );
+      service.selectNodes([rootNode, ...surviving], false);
+    }
+
     service.suggestSceneNameIfDefault?.([
       { text: blueprint.name, stripLeadingPromptVerbs: false },
       { text: blueprint.description, stripLeadingPromptVerbs: true },
@@ -467,6 +551,20 @@ export class ParametricRunner {
     };
   }
 
+  private hasSelectedNodeInside(service: any, rootNode: TransformNode): boolean {
+    const selected: any[] = Array.isArray(service.selectedNodes) ? service.selectedNodes : [];
+    const check = (node: any): boolean => {
+      let cur = node;
+      while (cur) {
+        if (cur === rootNode) return true;
+        cur = cur.parent;
+      }
+      return false;
+    };
+    if (service.selectedMesh && check(service.selectedMesh)) return true;
+    return selected.some((n) => check(n));
+  }
+
   private disposeNodeChildren(service: any, rootNode: TransformNode): void {
     const childMeshes = rootNode.getChildMeshes(false);
     const childTransforms = rootNode.getChildTransformNodes(false);
@@ -478,12 +576,31 @@ export class ParametricRunner {
     if (Array.isArray(service.groups)) {
       service.groups = service.groups.filter((g: any) => !removedSet.has(g));
     }
+    if (Array.isArray(service.selectedNodes)) {
+      service.selectedNodes = service.selectedNodes.filter((n: any) => !removedSet.has(n));
+    }
+    if (service.selectedMesh && removedSet.has(service.selectedMesh)) {
+      service.selectedMesh = null;
+    }
 
     for (const m of childMeshes) {
       if (!m.isDisposed()) m.dispose(false, false);
     }
     for (const tn of childTransforms) {
       if (!tn.isDisposed()) tn.dispose();
+    }
+  }
+
+  private disposeRootNode(service: any, rootNode: TransformNode): void {
+    this.disposeNodeChildren(service, rootNode);
+    if (Array.isArray(service.groups)) {
+      service.groups = service.groups.filter((g: any) => g !== rootNode);
+    }
+    if (Array.isArray(service.selectedNodes)) {
+      service.selectedNodes = service.selectedNodes.filter((n: any) => n !== rootNode);
+    }
+    if (!rootNode.isDisposed()) {
+      rootNode.dispose();
     }
   }
 

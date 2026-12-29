@@ -63,6 +63,7 @@ export class ParametricGeneratorEditorTool extends AbstractEditorTool {
   private rebuildTimerId: ReturnType<typeof setTimeout> | null = null;
   private workingTimerId: ReturnType<typeof setInterval> | null = null;
   private workingStartMs = 0;
+  private lastMaterialLibrarySignature = '';
   private readonly runner = new ParametricRunner();
 
   public readonly promptHistoryStore = new PromptHistoryStore({
@@ -230,14 +231,27 @@ export class ParametricGeneratorEditorTool extends AbstractEditorTool {
   public onUpdateUI(app: any): void {
     this.appRef = app;
     this.refreshProviderBar(app);
-    this.syncFromSelectionIfParametric(app);
-    // Keep Scene Material Library dropdown options fresh when materials are added/renamed/deleted
+    const switchedSelection = this.syncFromSelectionIfParametric(app);
+    // Keep Scene Material Library dropdown options fresh when materials are added/renamed/deleted,
+    // without tearing down active slider DOM controls during live drags.
     if (
+      !switchedSelection &&
       this.activeBlueprint &&
       this.activeTab === 'sliders' &&
       this.activeBlueprint.parameters.some((p) => p.type === 'material')
     ) {
-      this.renderParameterControls(app);
+      const sig = this.computeMaterialLibrarySignature(app);
+      if (sig !== this.lastMaterialLibrarySignature) {
+        const container = this.getEl(app, 'parametricControlsContainer');
+        const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+        const isInteractingWithSlider =
+          activeEl instanceof HTMLInputElement &&
+          activeEl.type === 'range' &&
+          container?.contains(activeEl);
+        if (!isInteractingWithSlider) {
+          this.renderParameterControls(app);
+        }
+      }
     }
   }
 
@@ -265,18 +279,35 @@ export class ParametricGeneratorEditorTool extends AbstractEditorTool {
 
   /**
    * Programmatically loads a blueprint and triggers an immediate build in the scene.
+   * By default (`replaceActive: true`), atomically replaces any unbaked live parametric root
+   * so repeatedly loading starters or generating blueprints never stacks models inside each other.
    */
   public async loadBlueprint(
     app: any,
     blueprint: ParametricBlueprint,
-    options: { buildNow?: boolean; switchToSliders?: boolean } = {}
+    options: {
+      buildNow?: boolean;
+      switchToSliders?: boolean;
+      replaceActive?: boolean;
+      preserveTransform?: boolean;
+    } = {}
   ): Promise<void> {
     this.appRef = app;
     this.ensureBound(app);
+
+    const prevBlueprint = this.activeBlueprint;
+    const previousRoot =
+      options.replaceActive !== false
+        ? this.runner.findActiveRootNode(app, prevBlueprint?.id)
+        : null;
+
     const normalized = normalizeParametricBlueprint(blueprint);
     this.activeBlueprint = normalized;
     this.currentValues = getDefaultParamValues(normalized);
-    this.runner.setActiveRootUniqueId(null);
+
+    if (options.buildNow === false || !previousRoot) {
+      this.runner.setActiveRootUniqueId(null);
+    }
 
     if (options.switchToSliders !== false) {
       this.setActiveTab(app, 'sliders');
@@ -284,7 +315,11 @@ export class ParametricGeneratorEditorTool extends AbstractEditorTool {
     this.syncBlueprintUI(app);
 
     if (options.buildNow !== false) {
-      await this.triggerRebuild(app, { focusCamera: true });
+      await this.triggerRebuild(app, {
+        focusCamera: true,
+        replaceRootNode: previousRoot,
+        preserveTransform: Boolean(options.preserveTransform),
+      });
     }
   }
 
@@ -702,9 +737,15 @@ export class ParametricGeneratorEditorTool extends AbstractEditorTool {
         prompt,
         existingBlueprint: refineCurrent ? this.activeBlueprint : null,
         referenceImages: images,
+        onStatus: (detail) => this.setWorkingDetail(app, detail),
       });
       this.setWorkingDetail(app, `Building "${blueprint.name}" (${blueprint.parameters.length} live controls)...`);
-      await this.loadBlueprint(app, blueprint, { buildNow: true, switchToSliders: true });
+      await this.loadBlueprint(app, blueprint, {
+        buildNow: true,
+        switchToSliders: true,
+        replaceActive: true,
+        preserveTransform: refineCurrent,
+      });
       this.setStatusText(
         app,
         `Generated "${blueprint.name}" with ${blueprint.parameters.length} live parameter(s).`
@@ -845,11 +886,17 @@ export class ParametricGeneratorEditorTool extends AbstractEditorTool {
     }
   }
 
+  private computeMaterialLibrarySignature(app: any): string {
+    const mats: any[] = app?.service?.getSceneMaterialsInfo?.() || [];
+    return mats.map((m) => `${m?.name || ''}:${m?.colorHex || ''}`).join('|');
+  }
+
   private renderParameterControls(app: any): void {
     const container = this.getEl(app, 'parametricControlsContainer');
     const bp = this.activeBlueprint;
     if (!container || !bp) return;
     container.textContent = '';
+    this.lastMaterialLibrarySignature = this.computeMaterialLibrarySignature(app);
 
     // Group parameters cleanly while preserving order
     const groups = new Map<string, ParametricParameterDef[]>();
@@ -1144,9 +1191,9 @@ export class ParametricGeneratorEditorTool extends AbstractEditorTool {
     app.refreshIcons?.(container);
   }
 
-  private syncFromSelectionIfParametric(app: any): void {
+  private syncFromSelectionIfParametric(app: any): boolean {
     const selectedNodes: any[] = app?.service?.selectedNodes || [];
-    if (selectedNodes.length === 0) return;
+    if (selectedNodes.length === 0) return false;
 
     // Walk up the parent chain of the primary selected node to see if it belongs to a live parametric root
     let cur: any = selectedNodes[0];
@@ -1158,9 +1205,9 @@ export class ParametricGeneratorEditorTool extends AbstractEditorTool {
       }
       cur = cur.parent;
     }
-    if (!parametricRoot) return;
+    if (!parametricRoot) return false;
     if (this.runner.getActiveRootUniqueId() === parametricRoot.uniqueId && this.activeBlueprint) {
-      return;
+      return false;
     }
 
     const bp = normalizeParametricBlueprint(parametricRoot.metadata.parametricBlueprint);
@@ -1177,10 +1224,11 @@ export class ParametricGeneratorEditorTool extends AbstractEditorTool {
     this.currentValues = vals;
     this.runner.setActiveRootUniqueId(parametricRoot.uniqueId);
     this.syncBlueprintUI(app);
-    this.updateStatsFromRootNode(app, parametricRoot);
+    this.updateStatsFromRootNode(app, parametricRoot, 'Live');
+    return true;
   }
 
-  private updateStatsFromRootNode(app: any, rootNode: any): void {
+  private updateStatsFromRootNode(app: any, rootNode: any, label: string = 'Restored'): void {
     const statsEl = this.getEl(app, 'parametricBuildStats');
     if (!statsEl || !rootNode || rootNode.isDisposed?.()) return;
     const childMeshes = typeof rootNode.getChildMeshes === 'function' ? rootNode.getChildMeshes(false) : [];
@@ -1189,7 +1237,7 @@ export class ParametricGeneratorEditorTool extends AbstractEditorTool {
       const idx = m.getTotalIndices?.() || 0;
       tris += idx > 0 ? Math.floor(idx / 3) : Math.floor((m.getTotalVertices?.() || 0) / 3);
     }
-    statsEl.textContent = `${tris.toLocaleString()} tris • Restored`;
+    statsEl.textContent = `${tris.toLocaleString()} tris • ${label}`;
   }
 
   private scheduleDebouncedRebuild(app: any): void {
@@ -1204,12 +1252,19 @@ export class ParametricGeneratorEditorTool extends AbstractEditorTool {
 
   private async triggerRebuild(
     app: any,
-    options: { focusCamera?: boolean } = {}
+    options: {
+      focusCamera?: boolean;
+      replaceRootNode?: any;
+      preserveTransform?: boolean;
+    } = {}
   ): Promise<void> {
     if (!this.activeBlueprint) return;
     const statsEl = this.getEl(app, 'parametricBuildStats');
     try {
-      const res = await this.runner.rebuildLive(app, this.activeBlueprint, this.currentValues);
+      const res = await this.runner.rebuildLive(app, this.activeBlueprint, this.currentValues, {
+        replaceRootNode: options.replaceRootNode || null,
+        preserveTransform: Boolean(options.preserveTransform),
+      });
       if (statsEl) {
         statsEl.textContent = `${res.triangles.toLocaleString()} tris • ${res.boundsSize[0]}×${res.boundsSize[1]}×${res.boundsSize[2]}m • ${res.durationMs}ms`;
       }

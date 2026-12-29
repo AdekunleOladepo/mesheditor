@@ -159,8 +159,30 @@ export function getDefaultParamValues(blueprint: ParametricBlueprint): Parametri
 /**
  * Normalizes and sanitizes any raw blueprint object (from LLM output or imported JSON).
  */
-export function normalizeParametricBlueprint(raw: any): ParametricBlueprint {
-  const rawParams = Array.isArray(raw?.parameters) ? raw.parameters : [];
+export function normalizeParametricBlueprint(rawInput: any): ParametricBlueprint {
+  // Unwrap common wrapper shapes returned by some LLMs (e.g. { blueprint: { ... } })
+  const raw =
+    rawInput &&
+    typeof rawInput === 'object' &&
+    !Array.isArray(rawInput) &&
+    !rawInput.parameters &&
+    !rawInput.params &&
+    !rawInput.code &&
+    (rawInput.blueprint || rawInput.parametricBlueprint || rawInput.result || rawInput.data) &&
+    typeof (rawInput.blueprint || rawInput.parametricBlueprint || rawInput.result || rawInput.data) === 'object'
+      ? rawInput.blueprint || rawInput.parametricBlueprint || rawInput.result || rawInput.data
+      : rawInput;
+
+  const rawParamsSource = raw?.parameters ?? raw?.params ?? raw?.controls ?? raw?.sliders;
+  let rawParams: any[] = [];
+  if (Array.isArray(rawParamsSource)) {
+    rawParams = rawParamsSource;
+  } else if (rawParamsSource && typeof rawParamsSource === 'object') {
+    // Support keyed dictionary form: { height: { type: 'number', default: 2, ... } }
+    rawParams = Object.entries(rawParamsSource).map(([k, v]) =>
+      v && typeof v === 'object' ? { key: k, ...(v as Record<string, any>) } : { key: k, default: v }
+    );
+  }
   const seenKeys = new Set<string>();
   const parameters: ParametricParameterDef[] = [];
 
@@ -253,13 +275,26 @@ export function normalizeParametricBlueprint(raw: any): ParametricBlueprint {
         .filter((pr: ParametricPresetVariant) => pr.name.length > 0)
     : [];
 
+  const rawCode =
+    typeof raw?.code === 'string'
+      ? raw.code
+      : typeof raw?.script === 'string'
+        ? raw.script
+        : typeof raw?.babylonCode === 'string'
+          ? raw.babylonCode
+          : typeof raw?.generatorCode === 'string'
+            ? raw.generatorCode
+            : typeof raw?.js === 'string'
+              ? raw.js
+              : '';
+
   return {
     id: String(raw?.id || `bp_${Date.now().toString(36)}`).trim(),
     name: String(raw?.name || 'Parametric Asset').trim() || 'Parametric Asset',
     description: String(raw?.description || '').trim(),
     category: String(raw?.category || 'Custom').trim() || 'Custom',
     parameters,
-    code: String(raw?.code || '').trim(),
+    code: rawCode.trim(),
     presets: presets.length > 0 ? presets : undefined,
   };
 }
