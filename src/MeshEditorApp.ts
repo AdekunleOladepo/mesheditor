@@ -557,6 +557,9 @@ export class MeshEditorApp {
     }
 
     // Initialize File -> Open Recent submenu after adapter is ready
+    this.recentFiles.onEntriesChanged(() => {
+      this.sceneOutliner.refreshEmptyStateRecentFiles();
+    });
     this.recentFiles.init();
 
     // Set initial layout mode (defaults to Dock)

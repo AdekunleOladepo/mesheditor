@@ -30,6 +30,7 @@ interface StoredFileRecord {
  */
 export class RecentFilesService {
   private entries: RecentFileEntry[] = [];
+  private entryListeners: Set<(entries: readonly RecentFileEntry[]) => void> = new Set();
   private unsubscribeAdapter?: () => void;
   private hoverTimer: ReturnType<typeof setTimeout> | null = null;
   private bridgeCleanup: (() => void) | null = null;
@@ -68,9 +69,31 @@ export class RecentFilesService {
     this.clearHoverTimer();
     this.bridgeCleanup?.();
     this.bridgeCleanup = null;
+    this.entryListeners.clear();
     if (this.unsubscribeAdapter) {
       this.unsubscribeAdapter();
       this.unsubscribeAdapter = undefined;
+    }
+  }
+
+  public getEntries(): readonly RecentFileEntry[] {
+    return this.entries;
+  }
+
+  public onEntriesChanged(listener: (entries: readonly RecentFileEntry[]) => void): () => void {
+    this.entryListeners.add(listener);
+    return () => {
+      this.entryListeners.delete(listener);
+    };
+  }
+
+  private notifyEntriesChanged(): void {
+    for (const listener of this.entryListeners) {
+      try {
+        listener(this.entries);
+      } catch (err) {
+        console.warn('[RecentFilesService] Entry change listener failed:', err);
+      }
     }
   }
 
@@ -286,6 +309,7 @@ export class RecentFilesService {
   }
 
   public renderMenu(): void {
+    this.notifyEntriesChanged();
     const list = this.getListEl();
     if (!list) return;
 
@@ -619,7 +643,7 @@ export class RecentFilesService {
     }
   }
 
-  private formatEntryLocation(entry: RecentFileEntry): string {
+  public formatEntryLocation(entry: RecentFileEntry): string {
     if (entry.path) {
       const normalized = entry.path.replace(/\\/g, '/');
       const idx = normalized.lastIndexOf('/');

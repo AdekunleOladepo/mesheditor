@@ -1,6 +1,59 @@
 import { Material, Mesh, Node, TransformNode } from '@babylonjs/core';
+import type { RecentFileEntry } from '../adapters';
 import { getSplatCount, isGaussianSplatMesh } from '../splatting/GaussianSplatUtils';
 import type { MeshEditorAppHost } from './MeshEditorAppHost';
+
+interface EmptyLaunchAction {
+  id: string;
+  label: string;
+  subtitle: string;
+  icon: string;
+  dialogId: string;
+  accent?: boolean;
+}
+
+const EMPTY_PRIMARY_CREATION_ACTIONS: readonly EmptyLaunchAction[] = [
+  {
+    id: 'create-mesh',
+    label: 'Create Mesh',
+    subtitle: 'Primitives & shapes',
+    icon: 'box',
+    dialogId: 'dialog-create-primitive',
+  },
+  {
+    id: 'ai-agent',
+    label: 'AI Mesh Agent',
+    subtitle: 'Prompt or image',
+    icon: 'bot',
+    dialogId: 'dialog-ai-agent',
+    accent: true,
+  },
+  {
+    id: 'asset-pack',
+    label: 'Create Asset Pack',
+    subtitle: 'Cohesive 3D sets',
+    icon: 'boxes',
+    dialogId: 'dialog-asset-pack',
+  },
+  {
+    id: 'shader-studio',
+    label: 'Create Shader',
+    subtitle: 'AI Shader Studio',
+    icon: 'sparkles',
+    dialogId: 'dialog-shader-studio',
+  },
+];
+
+const EMPTY_MORE_CREATION_ACTIONS: readonly Omit<EmptyLaunchAction, 'subtitle' | 'accent'>[] = [
+  { id: 'parametric', label: 'Parametric', icon: 'sliders-horizontal', dialogId: 'dialog-parametric-generator' },
+  { id: 'voxel-painter', label: 'Voxel Painter', icon: 'brush', dialogId: 'dialog-voxel-painter' },
+  { id: 'minicad', label: 'MiniCAD', icon: 'ruler', dialogId: 'dialog-minicad' },
+  { id: 'text-mesh', label: '3D Text', icon: 'type', dialogId: 'dialog-text-mesh' },
+  { id: 'heightmap', label: 'Terrain', icon: 'mountain', dialogId: 'dialog-heightmap' },
+  { id: 'node-graph', label: 'Node Graph', icon: 'workflow', dialogId: 'dialog-node-graph' },
+];
+
+const EMPTY_RECENT_COLLAPSED_LIMIT = 4;
 
 export class SceneOutlinerService {
   public searchFilter: string = '';
@@ -9,6 +62,7 @@ export class SceneOutlinerService {
   private rowByNodeId: Map<string, HTMLElement> = new Map();
   private nodeById: Map<string, Node> = new Map();
   private selectedNodeIdsInDom: Set<string> = new Set();
+  private showAllEmptyRecentFiles: boolean = false;
 
   constructor(private readonly app: MeshEditorAppHost) {}
 
@@ -234,10 +288,6 @@ export class SceneOutlinerService {
     const container = this.app.outlinerTreeContainer as HTMLElement;
     const scrollContainer = (container.closest('.dialog-body') as HTMLElement | null) || container;
     const prevScrollTop = scrollContainer.scrollTop;
-    container.innerHTML = '';
-    this.rowByNodeId.clear();
-    this.nodeById.clear();
-    this.selectedNodeIdsInDom.clear();
 
     const filter = this.searchFilter.toLowerCase().trim();
 
@@ -260,16 +310,25 @@ export class SceneOutlinerService {
     }
 
     if (candidateNodes.size === 0) {
-      const emptyMsg = document.createElement('div');
-      emptyMsg.style.padding = '18px 12px';
-      emptyMsg.style.textAlign = 'center';
-      emptyMsg.style.color = 'var(--text-secondary)';
-      emptyMsg.style.fontSize = '12px';
-      emptyMsg.innerHTML =
-        'No objects in the scene.<br><span style="font-size:11px; opacity:0.8;">Click "File > Open" or "Tools > Create".</span>';
-      this.app.outlinerTreeContainer.appendChild(emptyMsg);
+      this.rowByNodeId.clear();
+      this.nodeById.clear();
+      this.selectedNodeIdsInDom.clear();
+      this.lastScrolledSelectionKey = '';
+
+      if (container.querySelector('.outliner-empty-state')) {
+        this.refreshEmptyStateRecentFiles();
+        return;
+      }
+
+      container.innerHTML = '';
+      this.renderEmptySceneState(container);
       return;
     }
+
+    container.innerHTML = '';
+    this.rowByNodeId.clear();
+    this.nodeById.clear();
+    this.selectedNodeIdsInDom.clear();
 
     // Build proxy children index once if selection proxy is active
     const proxyChildrenByParent = new Map<Node, (TransformNode | Mesh)[]>();
@@ -714,6 +773,29 @@ export class SceneOutlinerService {
       renderNode(root, 0, fragment);
     }
 
+    if (filter && this.rowByNodeId.size === 0) {
+      const noMatch = document.createElement('div');
+      noMatch.className = 'outliner-filter-empty';
+
+      const msg = document.createElement('span');
+      msg.textContent = `No objects match "${this.searchFilter.trim()}"`;
+      noMatch.appendChild(msg);
+
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'tool-btn tool-btn-secondary tool-btn-sm';
+      clearBtn.textContent = 'Clear filter';
+      clearBtn.addEventListener('click', () => {
+        const searchInput =
+          this.app.getElement<HTMLInputElement>('outlinerSearch') ||
+          this.app.getElement<HTMLInputElement>('outlinerSearchInput');
+        if (searchInput) searchInput.value = '';
+        this.setSearchFilter('');
+      });
+      noMatch.appendChild(clearBtn);
+      fragment.appendChild(noMatch);
+    }
+
     container.appendChild(fragment);
     this.app.refreshIcons(container);
     scrollContainer.scrollTop = prevScrollTop;
@@ -722,6 +804,332 @@ export class SceneOutlinerService {
 
     if (selectionChanged && selectionKey) {
       this.scrollSelectionIntoView(container, selectionKey);
+    }
+  }
+
+  public refreshEmptyStateRecentFiles(): void {
+    const container = this.app.outlinerTreeContainer as HTMLElement | null;
+    if (!container) return;
+    const emptyState = container.querySelector<HTMLElement>('.outliner-empty-state');
+    if (!emptyState) return;
+    this.populateEmptyRecentFiles(emptyState);
+  }
+
+  private hasToolDialog(dialogId: string): boolean {
+    if (!Array.isArray(this.app.editorTools) || this.app.editorTools.length === 0) {
+      return true;
+    }
+    return Boolean(this.app.getToolByDialogId?.(dialogId));
+  }
+
+  private openToolDialog(dialogId: string): void {
+    this.app.closeAllDropdowns?.();
+    this.app.toggleDialog(dialogId, true);
+  }
+
+  private renderEmptySceneState(container: HTMLElement): void {
+    const root = document.createElement('div');
+    root.className = 'outliner-empty-state';
+    root.setAttribute('role', 'region');
+    root.setAttribute('aria-label', 'Empty scene quick actions');
+
+    // 1. Compact welcome hero
+    const hero = document.createElement('div');
+    hero.className = 'outliner-empty-hero';
+    hero.innerHTML = `
+      <div class="outliner-empty-hero-icon" aria-hidden="true">
+        <i class="app-icon" data-lucide="layers"></i>
+      </div>
+      <div class="outliner-empty-hero-text">
+        <div class="outliner-empty-title">Start Your 3D Scene</div>
+        <div class="outliner-empty-subtitle">Create, generate with AI, or open a 3D file.</div>
+      </div>
+    `;
+    root.appendChild(hero);
+
+    // 2. Create & Generate section
+    const createSection = document.createElement('section');
+    createSection.className = 'outliner-empty-section';
+    createSection.setAttribute('aria-label', 'Create and generate');
+
+    const createHeading = document.createElement('div');
+    createHeading.className = 'outliner-empty-section-title';
+    createHeading.textContent = 'Create & Generate';
+    createSection.appendChild(createHeading);
+
+    const grid = document.createElement('div');
+    grid.className = 'outliner-empty-grid';
+
+    for (const action of EMPTY_PRIMARY_CREATION_ACTIONS) {
+      if (!this.hasToolDialog(action.dialogId)) continue;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `outliner-empty-card${action.accent ? ' outliner-empty-card-accent' : ''}`;
+      btn.dataset.emptyAction = action.id;
+      btn.title = `${action.label} — ${action.subtitle}`;
+      btn.innerHTML = `
+        <span class="outliner-empty-card-icon" aria-hidden="true">
+          <i class="app-icon" data-lucide="${action.icon}"></i>
+        </span>
+        <span class="outliner-empty-card-text">
+          <span class="outliner-empty-card-label">${action.label}</span>
+          <span class="outliner-empty-card-sub">${action.subtitle}</span>
+        </span>
+      `;
+      btn.addEventListener('click', () => {
+        this.openToolDialog(action.dialogId);
+      });
+      grid.appendChild(btn);
+    }
+    createSection.appendChild(grid);
+
+    const availableMoreTools = EMPTY_MORE_CREATION_ACTIONS.filter((item) => this.hasToolDialog(item.dialogId));
+    if (availableMoreTools.length > 0) {
+      const moreDetails = document.createElement('details');
+      moreDetails.className = 'outliner-empty-more';
+
+      const summary = document.createElement('summary');
+      summary.className = 'outliner-empty-more-summary';
+      summary.innerHTML = `
+        <span>More creation tools</span>
+        <i class="app-icon outliner-empty-more-chevron" data-lucide="chevron-down" aria-hidden="true"></i>
+      `;
+      moreDetails.appendChild(summary);
+
+      const chipGrid = document.createElement('div');
+      chipGrid.className = 'outliner-empty-chip-grid';
+      for (const tool of availableMoreTools) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'outliner-empty-chip';
+        chip.dataset.emptyAction = tool.id;
+        chip.title = `Open ${tool.label}`;
+        chip.innerHTML = `
+          <i class="app-icon" data-lucide="${tool.icon}" aria-hidden="true"></i>
+          <span>${tool.label}</span>
+        `;
+        chip.addEventListener('click', () => {
+          this.openToolDialog(tool.dialogId);
+        });
+        chipGrid.appendChild(chip);
+      }
+      moreDetails.appendChild(chipGrid);
+      createSection.appendChild(moreDetails);
+    }
+
+    root.appendChild(createSection);
+
+    // 3. Open, Import & Open Recent section
+    const fileSection = document.createElement('section');
+    fileSection.className = 'outliner-empty-section';
+    fileSection.setAttribute('aria-label', 'Open and import files');
+
+    const fileHeading = document.createElement('div');
+    fileHeading.className = 'outliner-empty-section-title';
+    fileHeading.textContent = 'Open & Import';
+    fileSection.appendChild(fileHeading);
+
+    const fileRow = document.createElement('div');
+    fileRow.className = 'outliner-empty-file-row';
+
+    const btnOpen = document.createElement('button');
+    btnOpen.type = 'button';
+    btnOpen.className = 'tool-btn tool-btn-secondary tool-btn-flex outliner-empty-file-btn outliner-empty-file-action';
+    btnOpen.dataset.emptyAction = 'open-file';
+    btnOpen.title = 'Open 3D model or scene from disk (Cmd/Ctrl+O)';
+    btnOpen.innerHTML = '<i class="app-icon" data-lucide="folder-open" aria-hidden="true"></i><span>Open...</span>';
+    btnOpen.addEventListener('click', () => {
+      if (this.app.isAIGenerating) return;
+      this.app.triggerOpenModel();
+    });
+
+    const btnImport = document.createElement('button');
+    btnImport.type = 'button';
+    btnImport.className = 'tool-btn tool-btn-secondary tool-btn-flex outliner-empty-file-btn outliner-empty-file-action';
+    btnImport.dataset.emptyAction = 'import-file';
+    btnImport.title = 'Import 3D model into the scene (Cmd/Ctrl+I)';
+    btnImport.innerHTML = '<i class="app-icon" data-lucide="folder-input" aria-hidden="true"></i><span>Import...</span>';
+    btnImport.addEventListener('click', () => {
+      if (this.app.isAIGenerating) return;
+      this.app.triggerImportModel();
+    });
+
+    fileRow.appendChild(btnOpen);
+    fileRow.appendChild(btnImport);
+    fileSection.appendChild(fileRow);
+
+    const recentWrap = document.createElement('div');
+    recentWrap.className = 'outliner-empty-recent';
+    recentWrap.innerHTML = `
+      <div class="outliner-empty-recent-header">
+        <span class="outliner-empty-recent-title">
+          <i class="app-icon" data-lucide="history" aria-hidden="true"></i>
+          <span>Open Recent</span>
+        </span>
+        <button type="button" class="outliner-empty-recent-toggle" hidden></button>
+      </div>
+      <div class="outliner-empty-recent-list"></div>
+    `;
+    const recentToggle = recentWrap.querySelector<HTMLButtonElement>('.outliner-empty-recent-toggle');
+    recentToggle?.addEventListener('click', () => {
+      this.showAllEmptyRecentFiles = !this.showAllEmptyRecentFiles;
+      this.populateEmptyRecentFiles(root);
+    });
+    fileSection.appendChild(recentWrap);
+    root.appendChild(fileSection);
+
+    // 4. Direct AI Help Coach card
+    const coachCard = document.createElement('section');
+    coachCard.className = 'outliner-empty-coach';
+    coachCard.setAttribute('aria-label', 'AI Help Coach');
+
+    const coachHeader = document.createElement('div');
+    coachHeader.className = 'outliner-empty-coach-header';
+
+    const coachIdentity = document.createElement('div');
+    coachIdentity.className = 'outliner-empty-coach-identity';
+    coachIdentity.innerHTML = `
+      <span class="outliner-empty-coach-badge" aria-hidden="true">
+        <i class="app-icon" data-lucide="sparkles"></i>
+      </span>
+      <div class="outliner-empty-coach-copy">
+        <div class="outliner-empty-coach-title">AI Help Coach</div>
+        <div class="outliner-empty-coach-sub">Guided workflows &amp; instant tips</div>
+      </div>
+    `;
+
+    const btnOpenCoach = document.createElement('button');
+    btnOpenCoach.type = 'button';
+    btnOpenCoach.className = 'tool-btn tool-btn-secondary tool-btn-sm outliner-empty-coach-open';
+    btnOpenCoach.dataset.emptyAction = 'open-coach';
+    btnOpenCoach.title = 'Open the floating AI Help Coach alongside your workspace';
+    btnOpenCoach.innerHTML = '<span>Open</span><i class="app-icon" data-lucide="arrow-right" aria-hidden="true"></i>';
+    btnOpenCoach.addEventListener('click', () => {
+      this.app.openFloatingHelpCoach();
+    });
+
+    coachHeader.appendChild(coachIdentity);
+    coachHeader.appendChild(btnOpenCoach);
+    coachCard.appendChild(coachHeader);
+
+    const coachForm = document.createElement('form');
+    coachForm.className = 'outliner-empty-coach-form';
+
+    const coachInput = document.createElement('input');
+    coachInput.type = 'text';
+    coachInput.className = 'outliner-empty-coach-input';
+    coachInput.placeholder = 'Ask AI Coach what to build...';
+    coachInput.setAttribute('aria-label', 'Ask AI Help Coach');
+    coachInput.autocomplete = 'off';
+    coachInput.addEventListener('keydown', (e: KeyboardEvent) => {
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        coachInput.blur();
+      }
+    });
+
+    const coachSend = document.createElement('button');
+    coachSend.type = 'submit';
+    coachSend.className = 'tool-action-btn outliner-empty-coach-send';
+    coachSend.dataset.emptyAction = 'ask-coach';
+    coachSend.title = 'Ask AI Help Coach';
+    coachSend.setAttribute('aria-label', 'Send question to AI Help Coach');
+    coachSend.innerHTML = '<i class="app-icon" data-lucide="send" aria-hidden="true"></i>';
+
+    coachForm.addEventListener('submit', (e: SubmitEvent) => {
+      e.preventDefault();
+      const question = coachInput.value.trim();
+      if (question) {
+        coachInput.value = '';
+        this.app.openFloatingHelpCoach({ initialQuestion: question, autoSend: true });
+      } else {
+        this.app.openFloatingHelpCoach();
+      }
+    });
+
+    coachForm.appendChild(coachInput);
+    coachForm.appendChild(coachSend);
+    coachCard.appendChild(coachForm);
+
+    root.appendChild(coachCard);
+
+    container.appendChild(root);
+    this.populateEmptyRecentFiles(root, false);
+    this.app.refreshIcons(root);
+  }
+
+  private populateEmptyRecentFiles(emptyStateRoot: HTMLElement, refreshIcons = true): void {
+    const listEl = emptyStateRoot.querySelector<HTMLElement>('.outliner-empty-recent-list');
+    const toggleBtn = emptyStateRoot.querySelector<HTMLButtonElement>('.outliner-empty-recent-toggle');
+    if (!listEl) return;
+
+    const entries: readonly RecentFileEntry[] = this.app.recentFiles?.getEntries?.() ?? [];
+    listEl.innerHTML = '';
+
+    if (entries.length === 0) {
+      if (toggleBtn) toggleBtn.hidden = true;
+      const hint = document.createElement('div');
+      hint.className = 'outliner-empty-recent-empty';
+      hint.textContent = 'No recent files yet — drop a 3D file onto the viewport anytime.';
+      listEl.appendChild(hint);
+      return;
+    }
+
+    const hasOverflow = entries.length > EMPTY_RECENT_COLLAPSED_LIMIT;
+    if (toggleBtn) {
+      toggleBtn.hidden = !hasOverflow;
+      if (hasOverflow) {
+        toggleBtn.textContent = this.showAllEmptyRecentFiles ? 'Show less' : `Show all (${entries.length})`;
+      }
+    }
+
+    const visibleEntries =
+      hasOverflow && !this.showAllEmptyRecentFiles ? entries.slice(0, EMPTY_RECENT_COLLAPSED_LIMIT) : entries;
+
+    for (const entry of visibleEntries) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'outliner-empty-recent-item outliner-empty-file-action';
+      btn.dataset.recentId = entry.id;
+      btn.title = entry.path || entry.url || entry.name;
+
+      const ext = (entry.name.split('.').pop() || '').toLowerCase();
+      const iconName = ext === 'babylon' ? 'layers' : 'box';
+      const location = this.app.recentFiles?.formatEntryLocation?.(entry) || '';
+
+      const iconWrap = document.createElement('span');
+      iconWrap.className = 'outliner-empty-recent-icon';
+      iconWrap.setAttribute('aria-hidden', 'true');
+      iconWrap.innerHTML = `<i class="app-icon" data-lucide="${iconName}"></i>`;
+
+      const textWrap = document.createElement('span');
+      textWrap.className = 'outliner-empty-recent-text';
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'outliner-empty-recent-name';
+      nameEl.textContent = entry.name;
+      textWrap.appendChild(nameEl);
+
+      if (location) {
+        const metaEl = document.createElement('span');
+        metaEl.className = 'outliner-empty-recent-meta';
+        metaEl.textContent = location;
+        textWrap.appendChild(metaEl);
+      }
+
+      btn.appendChild(iconWrap);
+      btn.appendChild(textWrap);
+
+      btn.addEventListener('click', () => {
+        if (this.app.isAIGenerating) return;
+        void this.app.recentFiles?.openEntry(entry);
+      });
+
+      listEl.appendChild(btn);
+    }
+
+    if (refreshIcons) {
+      this.app.refreshIcons(listEl);
     }
   }
 }

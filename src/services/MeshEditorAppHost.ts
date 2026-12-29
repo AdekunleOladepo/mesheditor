@@ -1,5 +1,5 @@
 import type { Mesh, TransformNode } from '@babylonjs/core';
-import type { MeshEditorPlatformAdapter } from '../adapters';
+import type { MeshEditorPlatformAdapter, RecentFileEntry } from '../adapters';
 import type { MeshEditorService } from '../MeshEditorService';
 import type { MenuItemDefinition, PluginManager } from '../plugin';
 import type { ToolInterface } from '../tools';
@@ -148,6 +148,13 @@ export interface MeshEditorAppHost {
   hidePromptHelp(): void;
   triggerOpenModel(): void;
   triggerImportModel(): void;
+  recentFiles?: {
+    getEntries(): readonly RecentFileEntry[];
+    openEntry(entry: RecentFileEntry): Promise<void>;
+    clear(): Promise<void>;
+    formatEntryLocation(entry: RecentFileEntry): string;
+    onEntriesChanged(listener: (entries: readonly RecentFileEntry[]) => void): () => void;
+  };
   newScene?(options?: { skipConfirm?: boolean }): Promise<boolean>;
   triggerReplaceTexture(): void;
   triggerReplaceBumpTexture(): void;

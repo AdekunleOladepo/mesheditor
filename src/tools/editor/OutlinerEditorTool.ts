@@ -23,6 +23,7 @@ export class OutlinerEditorTool extends AbstractEditorTool {
 
 <h4><i class="app-icon" data-lucide="sparkles"></i> Key Capabilities</h4>
 <ul>
+  <li><strong>Empty Scene Launchpad:</strong> When the scene has no objects, quickly jump to Create Mesh, AI Mesh Agent, Asset Pack, Shader Studio, Open / Import / Open Recent files, or ask the AI Help Coach directly.</li>
   <li><strong>Instant Filtering:</strong> Type in the search bar at the top to filter objects by name in real-time.</li>
   <li><strong>Submesh Hierarchy:</strong> Expand parent mesh nodes to inspect individual constituent submeshes, loose parts, and bones.</li>
   <li><strong>Selection & Focus:</strong> Click any mesh row in the tree to select it in the 3D viewport and highlight its bounding volume.</li>
