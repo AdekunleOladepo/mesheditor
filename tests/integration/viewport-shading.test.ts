@@ -1,6 +1,7 @@
 import { Material, MeshBuilder, NullEngine, StandardMaterial, Vector3 } from '@babylonjs/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MeshEditorApp } from '../../src/MeshEditorApp';
+import { formatPlatformShortcut } from '../../src/utils/platformShortcuts';
 
 describe('Viewport Shading Modes & Hotkey (Shift+Z)', () => {
   let container: HTMLDivElement;
@@ -39,7 +40,7 @@ describe('Viewport Shading Modes & Hotkey (Shift+Z)', () => {
     expect(btnTextured?.querySelector('.btn-label')?.textContent?.trim()).toBe('Textured');
     expect(btnSolid?.querySelector('.btn-label')?.textContent?.trim()).toBe('Solid');
     expect(btnWireframe?.querySelector('.btn-label')?.textContent?.trim()).toBe('Wireframe');
-    expect(btnWireframe?.querySelector('.shortcut-tag')?.textContent?.trim()).toBe('⇧Z');
+    expect(btnWireframe?.querySelector('.shortcut-tag')?.textContent?.trim()).toBe(formatPlatformShortcut('⇧Z'));
     expect(btnOverlay?.querySelector('.btn-label')?.textContent?.trim()).toBe('Textured + Wireframe');
 
     expect(app.service.getViewportShadingMode()).toBe('textured');

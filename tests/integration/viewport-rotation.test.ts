@@ -1,6 +1,7 @@
 import { NullEngine } from '@babylonjs/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MeshEditorApp } from '../../src/MeshEditorApp';
+import { formatPlatformShortcut } from '../../src/utils/platformShortcuts';
 
 describe('Viewport Rotation Action & Hotkey (Cmd+K)', () => {
   let container: HTMLDivElement;
@@ -30,7 +31,7 @@ describe('Viewport Rotation Action & Hotkey (Cmd+K)', () => {
     expect(btn).toBeTruthy();
     expect(btn?.closest('#menuActions')).toBeTruthy();
     expect(btn?.querySelector('.btn-label')?.textContent?.trim()).toBe('Auto-Rotate Camera');
-    expect(btn?.querySelector('.shortcut-tag')?.textContent?.trim()).toBe('⌘K');
+    expect(btn?.querySelector('.shortcut-tag')?.textContent?.trim()).toBe(formatPlatformShortcut('⌘K'));
   });
 
   it('toggles camera.useAutoRotationBehavior via menu action click', () => {
