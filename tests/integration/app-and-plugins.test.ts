@@ -886,11 +886,11 @@ describe('MeshEditorApp, PluginManager & HostAppAdapter Integration Tests', () =
       engine,
     });
 
-    // 1. Verify #btnSettings sits immediately to the right of #btnHelp in the rightmost .panel-group
+    // 1. Verify #btnHelp, #btnAIUsageDashboard, and #btnSettings sit in order in the rightmost .panel-group
     const panelGroup = container.querySelector('#top-toolbar .panel-group') as HTMLElement | null;
     expect(panelGroup).not.toBeNull();
     const panelButtons = Array.from(panelGroup!.querySelectorAll(':scope > button')) as HTMLButtonElement[];
-    expect(panelButtons.map((b) => b.id)).toEqual(['btnHelp', 'btnSettings']);
+    expect(panelButtons.map((b) => b.id)).toEqual(['btnHelp', 'btnAIUsageDashboard', 'btnSettings']);
 
     const toolbarChildren = Array.from(container.querySelector('#top-toolbar')!.children);
     expect(toolbarChildren[toolbarChildren.length - 1]).toBe(panelGroup);
