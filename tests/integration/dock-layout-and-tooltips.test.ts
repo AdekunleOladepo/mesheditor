@@ -1,6 +1,8 @@
 import { NullEngine } from '@babylonjs/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MeshEditorApp } from '../../src/MeshEditorApp';
+import { PARAMETRIC_STARTER_BLUEPRINTS } from '../../src/parametric';
+import { MESH_EDITOR_CSS } from '../../src/styles';
 import { TooltipManager } from '../../src/utils/TooltipManager';
 
 describe('Dock Layout Mode & Tippy.js Global Tooltips Integration Tests', () => {
@@ -450,5 +452,51 @@ describe('Dock Layout Mode & Tippy.js Global Tooltips Integration Tests', () => 
     expect(dockBar.classList.contains('is-categorized')).toBe(true);
     expect(localStorage.getItem('mesheditor_dock_button_style')).toBe('labeled');
     expect(localStorage.getItem('mesheditor_dock_categorized')).toBe('true');
+  });
+
+  it('populates AI Parametric Generator Built-in Offline Starters when maximized from a minimized initial Dock state', () => {
+    app.dispose();
+    container.innerHTML = '';
+    engine.dispose();
+
+    // Simulate a saved layout where AI Parametric Generator is open in the Dock but starts minimized
+    localStorage.setItem(
+      'mesheditor_window_layout',
+      JSON.stringify({
+        'dialog-create-primitive': { display: 'flex', open: true, minimized: false },
+        'dialog-parametric-generator': { display: 'flex', open: true, minimized: true },
+      })
+    );
+
+    engine = new NullEngine({
+      renderWidth: 800,
+      renderHeight: 600,
+      textureSize: 256,
+      deterministicLockstep: false,
+      lockstepMaxSteps: 1,
+    });
+    app = new MeshEditorApp({
+      container,
+      engine,
+      layoutMode: 'dock',
+    });
+
+    const dockBtn = container.querySelector<HTMLButtonElement>(
+      '#dockToolBar .dock-tool-btn[data-dialog-id="dialog-parametric-generator"]'
+    );
+    expect(dockBtn).not.toBeNull();
+    dockBtn!.click();
+
+    const starterSelect = container.querySelector<HTMLSelectElement>('#parametricStarterSelect');
+    expect(starterSelect).not.toBeNull();
+    expect(starterSelect!.options.length).toBe(PARAMETRIC_STARTER_BLUEPRINTS.length + 1);
+  });
+
+  it('styles Tippy tooltip arrows using the same border color token as the tooltip box', () => {
+    expect(MESH_EDITOR_CSS).toContain('--tippy-border-color:');
+    expect(MESH_EDITOR_CSS).toContain('border: 1px solid var(--tippy-border-color);');
+    expect(MESH_EDITOR_CSS).toContain(
+      ".tippy-box[data-theme~='mesheditor'] > .tippy-arrow {\n  color: var(--tippy-border-color);\n}"
+    );
   });
 });

@@ -224,9 +224,7 @@ export class ParametricGeneratorEditorTool extends AbstractEditorTool {
   }
 
   public onMaximize(app: any): void {
-    this.appRef = app;
-    this.ensureBound(app);
-    this.refreshProviderBar(app);
+    this.onOpen(app);
   }
 
   public onUpdateUI(app: any): void {
@@ -363,6 +361,7 @@ export class ParametricGeneratorEditorTool extends AbstractEditorTool {
     this.isBound = true;
 
     void this.promptHistoryStore.init();
+    this.populateStarters(app);
 
     // Tabs
     dialog.querySelectorAll<HTMLButtonElement>('[data-parametric-tab]').forEach((btn) => {
