@@ -271,7 +271,8 @@ export async function analyzeMeshWithAISmartRig(
     AI_SMART_RIG_SYSTEM_PROMPT,
     userPrompt,
     images,
-    signal
+    signal,
+    'smart_rigging'
   );
 
   return parseAISmartRigResponse(rawResponse, fallbackPreset);

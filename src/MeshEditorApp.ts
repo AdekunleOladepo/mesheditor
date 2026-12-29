@@ -27,6 +27,8 @@ import {
   AIAgentUIService,
   DEFAULT_MESH_EDITOR_SETTINGS,
   EmbeddedTextureUIService,
+  AIUsageDashboardModalService,
+  CodeEditorModalService,
   ExportAndScreenshotService,
   FacetEditorUIService,
   HelpModalService,
@@ -37,6 +39,7 @@ import {
   MeshEditorSettings,
   MeshEditorUITheme,
   ModelingPanelUIService,
+  OpenCodeEditorModalOptions,
   OpenPBRMaterialModalOptions,
   PBRMaterialEditorModalService,
   RecentFilesService,
@@ -173,6 +176,8 @@ export class MeshEditorApp {
   public readonly mcpRelayService: MCPRelayService = new MCPRelayService(this as unknown as MeshEditorAppHost);
   public readonly recentFiles: RecentFilesService = new RecentFilesService(this as unknown as MeshEditorAppHost);
   public readonly pbrMaterialModal: PBRMaterialEditorModalService = new PBRMaterialEditorModalService(this as unknown as MeshEditorAppHost);
+  public readonly codeEditorModal: CodeEditorModalService = new CodeEditorModalService(this as unknown as MeshEditorAppHost);
+  public readonly aiUsageDashboardModal: AIUsageDashboardModalService = new AIUsageDashboardModalService(this as unknown as MeshEditorAppHost);
 
   // Feature UI Services
   public readonly sculptUI: SculptUIService = new SculptUIService(this as unknown as MeshEditorAppHost);
@@ -751,6 +756,8 @@ export class MeshEditorApp {
     this.tooltipManager?.dispose();
     this.tooltipManager = null;
     this.aiAgentUI.dispose();
+    this.codeEditorModal.dispose();
+    this.aiUsageDashboardModal.dispose();
     this.mcpRelayService.dispose();
     for (const cleanup of this.globalListenerCleanups) {
       cleanup();
@@ -1196,6 +1203,10 @@ export class MeshEditorApp {
 
     // Settings Modal
     this.initSettingsUI();
+
+    // Code Editor Modal & AI Usage Dashboard Modal
+    this.codeEditorModal.init();
+    this.aiUsageDashboardModal.init();
 
     // Tool-specific Help Modal Popup
     const toolHelpModal = this.getElement('toolHelpModal');
@@ -1747,6 +1758,26 @@ export class MeshEditorApp {
 
   public closeMaterialEditorModal(commit: boolean = false): void {
     this.pbrMaterialModal.close(commit);
+  }
+
+  public openCodeEditorModal(options: OpenCodeEditorModalOptions): boolean {
+    return this.codeEditorModal.open(options);
+  }
+
+  public closeCodeEditorModal(apply: boolean = false): void {
+    if (apply) {
+      this.codeEditorModal.applyAndClose();
+    } else {
+      this.codeEditorModal.cancelAndClose();
+    }
+  }
+
+  public openAIUsageDashboardModal(): Promise<void> {
+    return this.aiUsageDashboardModal.open();
+  }
+
+  public closeAIUsageDashboardModal(): void {
+    this.aiUsageDashboardModal.close();
   }
 
   public openOptimizeActionDialog(): void {

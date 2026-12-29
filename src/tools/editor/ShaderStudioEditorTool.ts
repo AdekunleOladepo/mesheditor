@@ -1399,7 +1399,7 @@ export class ShaderStudioEditorTool extends AbstractEditorTool {
           messages.push({ role: 'user', content: pendingPrompt });
         }
 
-        const rawReply: string = await aiAgent.sendPlainChat(messages, signal);
+        const rawReply: string = await aiAgent.sendPlainChat(messages, signal, 'shader_studio');
         const parsed = parseAIShaderResponse(rawReply, this.currentMode);
 
         if (!parsed.shader) {
@@ -1583,7 +1583,7 @@ export class ShaderStudioEditorTool extends AbstractEditorTool {
       const sender =
         aiAgent && typeof aiAgent.sendPlainChat === 'function'
           ? (msgs: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>) =>
-              aiAgent.sendPlainChat(msgs)
+              aiAgent.sendPlainChat(msgs, undefined, 'shader_export')
           : undefined;
 
       const bundle = await generatePlatformExportBundle(targetShader, platform, sender);

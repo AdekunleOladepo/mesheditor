@@ -76,6 +76,7 @@
           <a href="#ai-help-coach" class="subnav-pill">AI Help Coach</a>
           <a href="#ai-material-assistant" class="subnav-pill">AI Material Assistant</a>
           <a href="#llm-integrations" class="subnav-pill">6 LLM APIs &amp; Local Models</a>
+          <a href="#ai-usage-dashboard" class="subnav-pill">AI Usage Dashboard</a>
           <a href="#mcp-integration" class="subnav-pill">Live MCP Server</a>
           <a href="#neural-3d" class="subnav-pill">Neural 3D Generators</a>
           <a href="#ai-textures" class="subnav-pill">AI PBR Textures</a>
@@ -135,6 +136,10 @@
             <li>
               <strong>AI Character Motion Generator (Character Animation):</strong>
               Generate new skeletal animations for rigged characters from a text description (e.g. <em>&ldquo;Walk like a tired zombie with arms outstretched&rdquo;</em>).
+            </li>
+            <li>
+              <strong>AI Usage Dashboard &amp; Token Cost Tracking:</strong>
+              Click the bar-chart icon next to <strong>Settings</strong> in the top-right toolbar to inspect your full local IndexedDB token and cost history across every AI tool, filter by time range, feature, or model, explore interactive charts, and export CSV/JSON reports.
             </li>
             <li>
               <strong>Live MCP Server for External AI Agents:</strong>
@@ -943,6 +948,69 @@
               1-click presets for OpenRouter, DeepSeek, Groq, xAI, Mistral, oMLX, LM Studio, vLLM, plus zero-key Local CLI Bridges (Antigravity, Codex, Copilot, Claude Code, Gemini CLI).
             </p>
             <div class="card-tags"><span class="card-tag">oMLX / LM Studio</span><span class="card-tag">CLI Bridges</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+
+    <!-- =========================================================================
+         AI USAGE DASHBOARD & TOKEN COST ANALYTICS
+         ========================================================================= -->
+    <section id="ai-usage-dashboard" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-tag">Token Usage History &amp; Cost Analytics</span>
+          <h2 class="section-title">Full Visibility Across Every AI Tool &amp; Model.</h2>
+          <p class="section-desc">
+            Every LLM request across Mesh Editor&mdash;whether from the <strong>AI 3D Agent</strong>, <strong>Shader Studio</strong>, <strong>Parametric Generator</strong>, <strong>Asset Pack</strong>, <strong>Material AI</strong>, <strong>Help Assistant</strong>, <strong>Game-Readiness Review</strong>, <strong>Smart Rigging</strong>, or <strong>AI Animation</strong>&mdash;is logged automatically at the core transport layer into a local <strong>IndexedDB</strong> history. Open the <strong>AI Usage Dashboard</strong> anytime from the bar-chart icon next to <strong>Settings</strong> in the top-right toolbar.
+          </p>
+        </div>
+
+        <div class="ai-feature-card-grid" style="margin-bottom: 24px;">
+          <div class="feature-card">
+            <div class="card-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
+            </div>
+            <h3 class="card-title">Interactive Charts &amp; KPI Summary</h3>
+            <p class="card-desc">
+              Review <strong>Total Tokens</strong> (Input/Output split), <strong>Total Requests</strong>, <strong>Estimated Cost</strong>, and <strong>Top Feature</strong> at a glance, backed by three live <strong>Chart.js</strong> visualizations: stacked <em>Usage Over Time</em> (hourly for 24h, daily for 7d/30d/All), horizontal <em>Breakdown by Feature</em>, and a <em>Model &amp; Provider</em> doughnut chart.
+            </p>
+            <div class="card-tags">
+              <span class="card-tag">Chart.js Visualizations</span>
+              <span class="card-tag">4 KPI Cards</span>
+              <span class="card-tag">Live Updates</span>
+            </div>
+          </div>
+
+          <div class="feature-card">
+            <div class="card-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
+            </div>
+            <h3 class="card-title">Optional Token Pricing &amp; Cost Snapshots</h3>
+            <p class="card-desc">
+              When you configure optional <strong>Input / Output Token Prices ($ / 1M)</strong> in <strong>Settings &rarr; AI</strong>, each recorded call automatically snapshots the active price and stores its estimated input, output, and total USD cost&mdash;so switching models or updating prices later never distorts historical charts. Toggle seamlessly between <strong>Tokens</strong> and <strong>Cost ($)</strong>.
+            </p>
+            <div class="card-tags">
+              <span class="card-tag">Tokens / Cost ($) Toggle</span>
+              <span class="card-tag">Per-Call Price Snapshot</span>
+              <span class="card-tag">100% Local IndexedDB</span>
+            </div>
+          </div>
+
+          <div class="feature-card">
+            <div class="card-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            </div>
+            <h3 class="card-title">Filtering, Request Log &amp; CSV / JSON Export</h3>
+            <p class="card-desc">
+              Slice your history by <strong>24h / 7 Days / 30 Days / All Time</strong>, filter down to a single <strong>Feature</strong> or <strong>Provider &middot; Model</strong>, inspect the 100 most recent calls in the responsive <strong>Recent AI Requests</strong> table, export filtered data as <strong>CSV</strong> or <strong>JSON</strong>, or clear local history with two-step confirmation.
+            </p>
+            <div class="card-tags">
+              <span class="card-tag">Multi-Filter</span>
+              <span class="card-tag">CSV &amp; JSON Export</span>
+              <span class="card-tag">Recent Calls Table</span>
+            </div>
           </div>
         </div>
       </div>

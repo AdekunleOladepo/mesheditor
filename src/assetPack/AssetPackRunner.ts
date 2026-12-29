@@ -157,7 +157,8 @@ export class AssetPackRunner {
           systemPrompt,
           userPrompt,
           params.globalImages.map((img) => img.dataUrl),
-          controller.signal
+          controller.signal,
+          'asset_pack'
         );
       } else {
         rawReply = await aiAgent.sendPlainChat(
@@ -165,7 +166,8 @@ export class AssetPackRunner {
             { role: 'system', content: systemPrompt },
             { role: 'user', content: userPrompt },
           ],
-          controller.signal
+          controller.signal,
+          'asset_pack'
         );
       }
 
@@ -580,14 +582,15 @@ export class AssetPackRunner {
 
     let rawReply: string;
     if (combinedImages.length > 0 && typeof aiAgent.sendVisionChat === 'function') {
-      rawReply = await aiAgent.sendVisionChat(systemPrompt, userPrompt, combinedImages, signal);
+      rawReply = await aiAgent.sendVisionChat(systemPrompt, userPrompt, combinedImages, signal, 'asset_pack');
     } else {
       rawReply = await aiAgent.sendPlainChat(
         [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        signal
+        signal,
+        'asset_pack'
       );
     }
 
@@ -626,7 +629,8 @@ export class AssetPackRunner {
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
-      signal
+      signal,
+      'asset_pack'
     );
 
     return extractBabylonScriptFromReply(rawReply);

@@ -353,6 +353,9 @@
           <button class="tool-btn panel-btn" id="btnHelp" title="Help Assistant & Guided Tour">
             <span class="btn-icon"><i class="app-icon" data-lucide="help-circle"></i></span>
           </button>
+          <button class="tool-btn panel-btn" id="btnAIUsageDashboard" title="AI Usage Dashboard" aria-label="AI Usage Dashboard">
+            <span class="btn-icon"><i class="app-icon" data-lucide="bar-chart-2"></i></span>
+          </button>
           <button class="tool-btn panel-btn" id="btnSettings" title="Settings" aria-label="Settings">
             <span class="btn-icon"><i class="app-icon" data-lucide="settings"></i></span>
           </button>
@@ -2908,6 +2911,187 @@
           </div>
         </div>
       </div>
+
+      <!-- Code Editor Modal Dialog (CodeMirror 6) -->
+      <dialog id="codeEditorModal" class="code-editor-dialog" aria-labelledby="codeEditorModalTitle">
+        <div class="modal-header code-editor-modal-header">
+          <div class="code-editor-modal-title-group">
+            <h2 id="codeEditorModalTitle" class="code-editor-modal-title">
+              <i class="app-icon" data-lucide="code"></i>
+              <span id="codeEditorModalTitleText">Code Editor</span>
+            </h2>
+            <span id="codeEditorLanguageBadge" class="code-editor-lang-badge">JavaScript</span>
+          </div>
+        </div>
+        <div class="code-editor-modal-body">
+          <div id="codeEditorHost" class="code-editor-host"></div>
+        </div>
+        <div class="modal-footer code-editor-modal-footer">
+          <span id="codeEditorCursorStatus" class="code-editor-cursor-status">Ln 1, Col 1</span>
+          <div class="code-editor-footer-actions">
+            <button type="button" class="tool-btn tool-btn-secondary code-editor-footer-btn" id="btnCancelCodeEditor">
+              Cancel
+            </button>
+            <button type="button" class="tool-btn tool-btn-primary code-editor-footer-btn" id="btnApplyCodeEditor">
+              <i class="app-icon" data-lucide="check"></i>
+              <span>Apply</span>
+            </button>
+          </div>
+        </div>
+      </dialog>
+
+      <!-- AI Usage Dashboard Modal Dialog (Chart.js + IndexedDB) -->
+      <dialog id="aiUsageDashboardModal" class="ai-usage-dialog" closedby="any" aria-labelledby="aiUsageDashboardTitle">
+        <div class="modal-header ai-usage-modal-header">
+          <div class="ai-usage-title-group">
+            <h2 id="aiUsageDashboardTitle" class="ai-usage-modal-title">
+              <i class="app-icon" data-lucide="bar-chart-2"></i>
+              <span>AI Usage Dashboard</span>
+            </h2>
+          </div>
+          <div class="ai-usage-header-actions">
+            <button type="button" class="tool-btn tool-btn-secondary tool-btn-sm" id="btnAIUsageRefresh" title="Refresh usage data">
+              <i class="app-icon" data-lucide="refresh-cw"></i><span>Refresh</span>
+            </button>
+            <button type="button" class="tool-btn tool-btn-secondary tool-btn-sm" id="btnAIUsageExportCsv" title="Export filtered usage as CSV">
+              <i class="app-icon" data-lucide="download"></i><span>CSV</span>
+            </button>
+            <button type="button" class="tool-btn tool-btn-secondary tool-btn-sm" id="btnAIUsageExportJson" title="Export filtered usage as JSON">
+              <i class="app-icon" data-lucide="download"></i><span>JSON</span>
+            </button>
+            <button type="button" class="tool-btn tool-btn-secondary tool-btn-sm ai-usage-clear-btn" id="btnAIUsageClear" title="Clear all saved AI usage history">
+              <i class="app-icon" data-lucide="trash-2"></i><span>Clear</span>
+            </button>
+            <button type="button" class="dialog-btn btn-close" id="btnCloseAIUsageDashboard" title="Close" aria-label="Close AI Usage Dashboard">
+              <i class="app-icon" data-lucide="x"></i>
+            </button>
+          </div>
+        </div>
+
+        <div class="ai-usage-toolbar">
+          <div class="ai-usage-segmented" role="group" aria-label="Time Range">
+            <button type="button" class="ai-usage-seg-btn" data-ai-usage-range="24h" aria-pressed="false">24h</button>
+            <button type="button" class="ai-usage-seg-btn" data-ai-usage-range="7d" aria-pressed="false">7 Days</button>
+            <button type="button" class="ai-usage-seg-btn active" data-ai-usage-range="30d" aria-pressed="true" autofocus>30 Days</button>
+            <button type="button" class="ai-usage-seg-btn" data-ai-usage-range="all" aria-pressed="false">All Time</button>
+          </div>
+
+          <div class="ai-usage-segmented" role="group" aria-label="Chart Metric">
+            <button type="button" class="ai-usage-seg-btn active" data-ai-usage-metric="tokens" aria-pressed="true">Tokens</button>
+            <button type="button" class="ai-usage-seg-btn" data-ai-usage-metric="cost" aria-pressed="false">Cost ($)</button>
+          </div>
+
+          <div class="ai-usage-filter-selects">
+            <select id="aiUsageFeatureFilter" class="tool-select ai-usage-select" aria-label="Filter by AI feature">
+              <option value="all">All Features</option>
+            </select>
+            <select id="aiUsageModelFilter" class="tool-select ai-usage-select" aria-label="Filter by provider and model">
+              <option value="all">All Models</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="modal-body ai-usage-modal-body">
+          <!-- Empty State -->
+          <div id="aiUsageEmptyState" class="ai-usage-empty-state" hidden>
+            <div class="ai-usage-empty-icon">
+              <i class="app-icon" data-lucide="bar-chart-2"></i>
+            </div>
+            <h3>No AI usage recorded yet</h3>
+            <p>
+              Every AI request across the editor (AI 3D Agent, Shader Studio, Parametric Generator, Asset Pack, Material AI, Help Assistant, Rigging &amp; Animation) is automatically stored here in IndexedDB with token counts and optional cost estimates.
+            </p>
+            <button type="button" class="tool-btn tool-btn-primary ai-usage-empty-btn" id="btnAIUsageEmptySettings">
+              <i class="app-icon" data-lucide="settings"></i>
+              <span>Configure AI Provider &amp; Token Prices</span>
+            </button>
+          </div>
+
+          <!-- Populated Dashboard -->
+          <div id="aiUsageContentWrap" class="ai-usage-content-wrap">
+            <!-- KPI Cards -->
+            <div class="ai-usage-kpi-grid">
+              <div class="ai-usage-kpi-card">
+                <span class="ai-usage-kpi-label">Total Tokens</span>
+                <strong id="aiUsageKpiTotalTokens" class="ai-usage-kpi-value">0</strong>
+                <span id="aiUsageKpiTotalTokensSub" class="ai-usage-kpi-sub">In 0 · Out 0</span>
+              </div>
+              <div class="ai-usage-kpi-card">
+                <span class="ai-usage-kpi-label">Total Requests</span>
+                <strong id="aiUsageKpiRequests" class="ai-usage-kpi-value">0</strong>
+                <span id="aiUsageKpiRequestsSub" class="ai-usage-kpi-sub">Avg 0 tokens / req</span>
+              </div>
+              <div class="ai-usage-kpi-card">
+                <span class="ai-usage-kpi-label">Estimated Cost</span>
+                <strong id="aiUsageKpiCost" class="ai-usage-kpi-value">&mdash;</strong>
+                <div class="ai-usage-kpi-sub-row">
+                  <span id="aiUsageKpiCostSub" class="ai-usage-kpi-sub">No token prices recorded</span>
+                  <button type="button" class="ai-usage-inline-link" id="btnAIUsageOpenPricing" hidden>Set prices</button>
+                </div>
+              </div>
+              <div class="ai-usage-kpi-card">
+                <span class="ai-usage-kpi-label">Top Feature</span>
+                <strong id="aiUsageKpiTopFeature" class="ai-usage-kpi-value ai-usage-kpi-value-sm">&mdash;</strong>
+                <span id="aiUsageKpiTopFeatureSub" class="ai-usage-kpi-sub">0 models · 0 providers</span>
+              </div>
+            </div>
+
+            <!-- Charts Grid -->
+            <div class="ai-usage-charts-grid">
+              <section class="ai-usage-chart-card ai-usage-chart-card-wide" aria-labelledby="aiUsageTimelineTitle">
+                <div class="ai-usage-chart-header">
+                  <h3 id="aiUsageTimelineTitle">Token Usage Over Time</h3>
+                </div>
+                <div class="ai-usage-chart-canvas-wrap ai-usage-chart-canvas-tall">
+                  <canvas id="aiUsageTimelineCanvas"></canvas>
+                </div>
+              </section>
+
+              <section class="ai-usage-chart-card" aria-labelledby="aiUsageFeatureTitle">
+                <div class="ai-usage-chart-header">
+                  <h3 id="aiUsageFeatureTitle">Tokens by Feature</h3>
+                </div>
+                <div class="ai-usage-chart-canvas-wrap">
+                  <canvas id="aiUsageFeatureCanvas"></canvas>
+                </div>
+              </section>
+
+              <section class="ai-usage-chart-card" aria-labelledby="aiUsageModelTitle">
+                <div class="ai-usage-chart-header">
+                  <h3 id="aiUsageModelTitle">Tokens by Model</h3>
+                </div>
+                <div class="ai-usage-chart-canvas-wrap">
+                  <canvas id="aiUsageModelCanvas"></canvas>
+                </div>
+              </section>
+            </div>
+
+            <!-- Recent Activity Table -->
+            <section class="ai-usage-table-card" aria-labelledby="aiUsageRecentTableTitle">
+              <div class="ai-usage-chart-header">
+                <h3 id="aiUsageRecentTableTitle">Recent AI Requests</h3>
+                <span id="aiUsageRecentCount" class="ai-usage-recent-count">0 calls</span>
+              </div>
+              <div tabindex="0" role="region" aria-labelledby="aiUsageRecentTableTitle" class="ai-usage-table-wrapper">
+                <table class="ai-usage-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Time</th>
+                      <th scope="col">Feature</th>
+                      <th scope="col">Provider / Model</th>
+                      <th scope="col" class="ai-usage-num">Input</th>
+                      <th scope="col" class="ai-usage-num">Output</th>
+                      <th scope="col" class="ai-usage-num">Total</th>
+                      <th scope="col" class="ai-usage-num">Cost</th>
+                    </tr>
+                  </thead>
+                  <tbody id="aiUsageRecentTableBody"></tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </div>
+      </dialog>
 
       <!-- Toast Notification -->
       <div id="toast" role="status" aria-live="polite">

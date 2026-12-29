@@ -594,6 +594,20 @@ window.MESH_EDITOR_WORKFLOWS = [
     tools: ['Live MCP Server', 'AI Mesh Agent'],
     youtube: ''
   },
+  {
+    id: 'ai-usage-dashboard-tracking',
+    category: 'AI & MCP Pipelines',
+    title: 'Track AI Token Usage & Costs in the AI Usage Dashboard',
+    summary: 'Review local IndexedDB token history, compare usage across AI features and models, and export CSV/JSON reports.',
+    steps: [
+      'Optionally enter Input and Output Token Prices ($ / 1M) under Settings → AI so future requests snapshot estimated USD costs',
+      'Use any AI feature (AI Mesh Agent, Shader Studio, Parametric Generator, Asset Pack, Material AI, Help Coach, Rigging, Animation)',
+      'Click the AI Usage Dashboard icon next to Settings in the top-right toolbar to view KPI cards and interactive charts',
+      'Filter by 24h / 7 Days / 30 Days / All Time, Feature, or Model, toggle Tokens vs. Cost ($), and export CSV or JSON'
+    ],
+    tools: ['AI Usage Dashboard', 'Settings → AI'],
+    youtube: ''
+  },
 
   // =========================================================================
   // SCAN, SPLAT & 3D PRINT

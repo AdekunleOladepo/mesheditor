@@ -1013,7 +1013,7 @@ export class MaterialEditorTool extends AbstractEditorTool {
     this.setFeedback(app, 'Contacting AI model for material recipe...', 'info');
 
     try {
-      const rawReply: string = await aiAgent.sendPlainChat(messages, signal);
+      const rawReply: string = await aiAgent.sendPlainChat(messages, signal, 'material_ai');
       if (signal.aborted) return;
 
       const parsed = parseAIMaterialResponse(rawReply);

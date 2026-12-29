@@ -186,7 +186,8 @@ export async function runAIGameReadinessReview(
       systemPrompt,
       userPrompt,
       [snapshotUrl],
-      options.signal
+      options.signal,
+      'game_readiness'
     );
   } else {
     rawReply = await aiAgent.sendPlainChat(
@@ -194,7 +195,8 @@ export async function runAIGameReadinessReview(
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
-      options.signal
+      options.signal,
+      'game_readiness'
     );
   }
 

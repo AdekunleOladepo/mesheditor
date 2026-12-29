@@ -177,6 +177,20 @@
             <i class="app-icon" data-lucide="code"></i> Edit Generator Script
           </summary>
           <div class="tool-control-group" style="margin-top: 6px;">
+            <div class="code-field-header">
+              <label class="tool-label" for="parametricCodeEditor">Generator Script (JS)</label>
+              <button
+                type="button"
+                class="tool-btn tool-btn-secondary tool-btn-sm code-editor-trigger-btn"
+                data-code-editor-target="parametricCodeEditor"
+                data-code-editor-lang="javascript"
+                data-code-editor-title="Parametric Generator Script"
+                title="Open in full Code Editor with syntax highlighting"
+                aria-label="Open Generator Script in Code Editor"
+              >
+                <i class="app-icon" data-lucide="maximize-2"></i><span>Editor</span>
+              </button>
+            </div>
             <textarea id="parametricCodeEditor" class="tool-input parametric-code-textarea" rows="8" spellcheck="false"></textarea>
             <div class="tool-row" style="justify-content: flex-end;">
               <button type="button" id="btnParametricApplyCode" class="tool-btn tool-btn-primary">

@@ -278,7 +278,8 @@ export async function generateAIKeyframeAnimation(
     KEYFRAME_AI_SYSTEM_PROMPT,
     userPrompt,
     [],
-    signal
+    signal,
+    'animation_ai'
   );
 
   const parsed = parseAIKeyframeResponse(raw, meshes);
@@ -369,7 +370,8 @@ export async function generateAICharacterMotionPlan(
     CHARACTER_AI_SYSTEM_PROMPT,
     userPrompt,
     [],
-    signal
+    signal,
+    'animation_ai'
   );
 
   return parseAICharacterMotionResponse(raw);
@@ -394,7 +396,8 @@ export async function mapBoneNamesWithAI(
     BONE_MAP_SYSTEM_PROMPT,
     userPrompt,
     [],
-    signal
+    signal,
+    'animation_ai'
   );
 
   const parsed = extractJsonObject(raw);

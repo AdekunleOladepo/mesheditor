@@ -272,6 +272,8 @@ export interface AIAgentRequestOptions {
   visualCritique?: boolean;
   checkZFighting?: boolean;
   signal?: AbortSignal;
+  /** Optional feature/caller identifier for AI usage history attribution (defaults to 'ai_agent') */
+  feature?: string;
   onStep?: (step: AIAgentToolExecutionStep) => void;
   onStatus?: (statusText: string) => void;
   onUsage?: (usage: { generation: AIAgentTokenUsage; session: AIAgentTokenUsage }) => void;

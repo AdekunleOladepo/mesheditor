@@ -81,6 +81,11 @@ export {
 } from './ai/LLMProviderAdapter';
 export type { AIProtocolInfo, EndpointPreset } from './ai/LLMProviderAdapter';
 import {
+  AIUsageHistoryStore,
+  computeAIUsageCost,
+  resolveAIProviderLabel,
+} from './services/AIUsageHistoryStore';
+import {
   AI_POLYGON_BUDGET_POLICIES,
   AIPolygonBudgetPolicy,
   getPolygonBudgetPolicy,
@@ -324,6 +329,7 @@ export class AIAgentService {
   private sessionCheckZFighting: boolean | null = null;
   private sessionMaxIterations: number | null = null;
   private sessionTokenUsage: AIAgentTokenUsage = { inputTokens: 0, outputTokens: 0 };
+  public readonly usageHistoryStore: AIUsageHistoryStore = new AIUsageHistoryStore();
   private modelsWithoutTemperature: Set<string> = new Set();
   private modelsUsingMaxCompletionTokens: Set<string> = new Set();
   private modelsWithoutMaxTokens: Set<string> = new Set();
@@ -3025,7 +3031,12 @@ ${executionRulesSection}`;
             : `AI Agent modeling (step ${iteration + 1})...`
         );
 
-        const responseData = await this.callChatCompletions(apiMessages, toolsSupported, options.signal);
+        const responseData = await this.callChatCompletions(
+          apiMessages,
+          toolsSupported,
+          options.signal,
+          options.feature || 'ai_agent'
+        );
 
         const stepUsage: AIAgentTokenUsage | null = responseData?.tokenUsage ?? null;
         if (stepUsage && (stepUsage.inputTokens > 0 || stepUsage.outputTokens > 0)) {
@@ -3801,7 +3812,52 @@ Fix EVERY issue listed above NOW using the appropriate \`modeler_*\` tools:
     });
   }
 
-  private async callChatCompletions(messages: any[], includeTools: boolean, signal?: AbortSignal): Promise<any> {
+  private recordNormalizedResponseUsage(normalized: any, feature: string): void {
+    const usage: AIAgentTokenUsage | null = normalized?.tokenUsage ?? null;
+    if (!usage || (usage.inputTokens <= 0 && usage.outputTokens <= 0)) {
+      return;
+    }
+    const protocol = resolveProtocol(this.config);
+    const provider = resolveAIProviderLabel(this.config);
+    const model =
+      (typeof normalized?.model === 'string' && normalized.model.trim()) ||
+      this.normalizeModelName(
+        this.config.model || DEFAULT_AI_AGENT_CONFIG.model,
+        this.config.baseUrl
+      );
+    const cost = computeAIUsageCost(
+      usage.inputTokens,
+      usage.outputTokens,
+      this.config.inputTokenPricePerMillion,
+      this.config.outputTokenPricePerMillion
+    );
+
+    void this.usageHistoryStore.record({
+      timestamp: Date.now(),
+      feature: feature || 'llm_chat',
+      provider,
+      protocol,
+      model,
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
+      ...(cost || {}),
+    });
+  }
+
+  private async callChatCompletions(
+    messages: any[],
+    includeTools: boolean,
+    signal?: AbortSignal,
+    feature: string = 'llm_chat'
+  ): Promise<any> {
+    const normalized = await this.callChatCompletionsRaw(messages, includeTools, signal);
+    if (normalized && !normalized.__retryWithoutTools) {
+      this.recordNormalizedResponseUsage(normalized, feature);
+    }
+    return normalized;
+  }
+
+  private async callChatCompletionsRaw(messages: any[], includeTools: boolean, signal?: AbortSignal): Promise<any> {
     const protocol = resolveProtocol(this.config);
     const activeModel = this.normalizeModelName(
       this.config.model || DEFAULT_AI_AGENT_CONFIG.model,
@@ -4141,9 +4197,10 @@ Fix EVERY issue listed above NOW using the appropriate \`modeler_*\` tools:
    */
   public async sendPlainChat(
     messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    feature: string = 'plain_chat'
   ): Promise<string> {
-    const response = await this.callChatCompletions(messages, false, signal);
+    const response = await this.callChatCompletions(messages, false, signal, feature);
     const content = response?.choices?.[0]?.message?.content;
     if (typeof content === 'string') {
       return content;
@@ -4165,7 +4222,8 @@ Fix EVERY issue listed above NOW using the appropriate \`modeler_*\` tools:
     systemPrompt: string,
     userPrompt: string,
     imageDataUrls: string[],
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    feature: string = 'vision_chat'
   ): Promise<string> {
     if (!this.isAIConfigured()) {
       throw new Error('No AI provider is configured. Please configure an AI endpoint in Settings.');
@@ -4183,7 +4241,7 @@ Fix EVERY issue listed above NOW using the appropriate \`modeler_*\` tools:
       { role: 'system', content: systemPrompt },
       { role: 'user', content: userContent },
     ];
-    const response = await this.callChatCompletions(messages, false, signal);
+    const response = await this.callChatCompletions(messages, false, signal, feature);
     const content = response?.choices?.[0]?.message?.content;
     if (typeof content === 'string') {
       return content;

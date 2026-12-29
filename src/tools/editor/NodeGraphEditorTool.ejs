@@ -63,9 +63,22 @@
         </div>
 
         <div class="tool-control-group">
-          <div class="tool-row" style="justify-content: space-between;">
+          <div class="code-field-header">
             <label class="tool-label" for="ngeJsonTextarea">NGE Graph JSON</label>
-            <a href="https://nge.babylonjs.com" target="_blank" rel="noopener noreferrer" class="tool-sublabel" style="color: var(--accent-text, var(--accent-text-derived)); text-decoration: none;">Open nge.babylonjs.com &nearr;</a>
+            <div class="code-field-header-actions">
+              <a href="https://nge.babylonjs.com" target="_blank" rel="noopener noreferrer" class="tool-sublabel" style="color: var(--accent-text, var(--accent-text-derived)); text-decoration: none;">nge.babylonjs.com &nearr;</a>
+              <button
+                type="button"
+                class="tool-btn tool-btn-secondary tool-btn-sm code-editor-trigger-btn"
+                data-code-editor-target="ngeJsonTextarea"
+                data-code-editor-lang="json"
+                data-code-editor-title="NodeGeometry Graph JSON"
+                title="Open NGE Graph JSON in full Code Editor"
+                aria-label="Open NGE Graph JSON in Code Editor"
+              >
+                <i class="app-icon" data-lucide="maximize-2"></i><span>Editor</span>
+              </button>
+            </div>
           </div>
           <textarea id="ngeJsonTextarea" class="tool-input" rows="4" placeholder="Paste NodeGeometry JSON here..." style="width: 100%; font-family: monospace; font-size: 11px; resize: vertical;"></textarea>
           <input type="file" id="ngeJsonFileInput" accept=".json,application/json" style="display: none;" />
@@ -127,9 +140,22 @@
         </div>
 
         <div class="tool-control-group">
-          <div class="tool-row" style="justify-content: space-between;">
+          <div class="code-field-header">
             <label class="tool-label" for="nmeJsonTextarea">NME Graph JSON</label>
-            <a href="https://nme.babylonjs.com" target="_blank" rel="noopener noreferrer" class="tool-sublabel" style="color: var(--accent-text, var(--accent-text-derived)); text-decoration: none;">Open nme.babylonjs.com &nearr;</a>
+            <div class="code-field-header-actions">
+              <a href="https://nme.babylonjs.com" target="_blank" rel="noopener noreferrer" class="tool-sublabel" style="color: var(--accent-text, var(--accent-text-derived)); text-decoration: none;">nme.babylonjs.com &nearr;</a>
+              <button
+                type="button"
+                class="tool-btn tool-btn-secondary tool-btn-sm code-editor-trigger-btn"
+                data-code-editor-target="nmeJsonTextarea"
+                data-code-editor-lang="json"
+                data-code-editor-title="NodeMaterial Graph JSON"
+                title="Open NME Graph JSON in full Code Editor"
+                aria-label="Open NME Graph JSON in Code Editor"
+              >
+                <i class="app-icon" data-lucide="maximize-2"></i><span>Editor</span>
+              </button>
+            </div>
           </div>
           <textarea id="nmeJsonTextarea" class="tool-input" rows="4" placeholder="Paste NodeMaterial JSON here..." style="width: 100%; font-family: monospace; font-size: 11px; resize: vertical;"></textarea>
           <input type="file" id="nmeJsonFileInput" accept=".json,application/json" style="display: none;" />

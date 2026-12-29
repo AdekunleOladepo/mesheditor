@@ -110,6 +110,7 @@
               <li><a href="#wc-events" class="docs-sidebar-link">DOM Events &amp; Methods</a></li>
               <li><a href="#theming" class="docs-sidebar-link">UI Theming &amp; Backdrop</a></li>
               <li><a href="#host-ai-config" class="docs-sidebar-link">Host-Enforced AI Config</a></li>
+              <li><a href="#ai-usage-history-api" class="docs-sidebar-link">AI Usage Dashboard &amp; History</a></li>
               <li><a href="#typescript-sdk" class="docs-sidebar-link">Programmatic SDK</a></li>
             </ul>
           </div>
@@ -543,8 +544,38 @@ editor.service.aiAgent.<span class="code-fn">saveConfig</span>({
   model: <span class="code-str">'claude-sonnet-4-5'</span>,
   promptCaching: <span class="code-kw">true</span>,
   maxPolygons: <span class="code-num">50000</span>,        <span class="code-cm">// 500 .. 1,000,000 triangles</span>
-  polygonBudgetMode: <span class="code-str">'balanced'</span> <span class="code-cm">// 'soft' | 'balanced' | 'strict'</span>
+  polygonBudgetMode: <span class="code-str">'balanced'</span>, <span class="code-cm">// 'soft' | 'balanced' | 'strict'</span>
+  inputTokenPricePerMillion: <span class="code-num">3.0</span>,  <span class="code-cm">// optional USD / 1M input tokens</span>
+  outputTokenPricePerMillion: <span class="code-num">15.0</span> <span class="code-cm">// optional USD / 1M output tokens</span>
 });</code></pre>
+            </div>
+
+            <h3 id="ai-usage-history-api">AI Usage Dashboard &amp; Programmatic Token History</h3>
+            <p>
+              All LLM calls flowing through <code>AIAgentService</code> (AI 3D Agent, Shader Studio, Parametric Generator, Asset Pack, Material AI, Help Assistant, Game-Readiness Review, Smart Rigging, and AI Animation) are automatically persisted to IndexedDB (<code>mesheditor_ai_usage_db</code>) with timestamps, feature labels, provider/protocol/model metadata, token counts, and&mdash;when prices are configured&mdash;snapshot USD cost estimates. Users can inspect the charts via the top-right <strong>AI Usage Dashboard</strong> button next to <strong>Settings</strong>, and host apps can also access the modal and history store programmatically:
+            </p>
+            <div class="code-window doc-code-block">
+              <div class="code-header">
+                <div class="code-dots">
+                  <span class="dot dot-red"></span>
+                  <span class="dot dot-yellow"></span>
+                  <span class="dot dot-green"></span>
+                </div>
+                <span class="code-title">AI Usage Dashboard &amp; History Store API</span>
+                <span style="font-size: 11px; color: var(--accent-hover);">AIUsageHistoryStore</span>
+              </div>
+              <pre class="code-body"><code><span class="code-cm">// Open the built-in Chart.js AI Usage Dashboard modal</span>
+<span class="code-kw">await</span> app.<span class="code-fn">openAIUsageDashboardModal</span>();
+
+<span class="code-cm">// Read, subscribe to, export, or clear IndexedDB token history</span>
+<span class="code-kw">const</span> store = app.service.aiAgent.usageHistoryStore;
+<span class="code-kw">const</span> entries = <span class="code-kw">await</span> store.<span class="code-fn">init</span>();
+<span class="code-kw">const</span> unsubscribe = store.<span class="code-fn">subscribe</span>((entry) =&gt; {
+  <span class="code-kw">if</span> (entry) console.<span class="code-fn">log</span>(entry.featureLabel, entry.model, entry.totalTokens, entry.totalCostUsd);
+});
+
+<span class="code-kw">const</span> csvReport = store.<span class="code-fn">exportAsCsv</span>();
+<span class="code-kw">const</span> jsonReport = store.<span class="code-fn">exportAsJson</span>();</code></pre>
             </div>
           </section>
 

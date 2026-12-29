@@ -249,12 +249,38 @@
       </div>
 
       <div id="shaderStudioVertexGroup" class="tool-control-group">
-        <label class="tool-label" for="shaderStudioVertexInput">Vertex Shader (GLSL)</label>
+        <div class="code-field-header">
+          <label class="tool-label" for="shaderStudioVertexInput">Vertex Shader (GLSL)</label>
+          <button
+            type="button"
+            class="tool-btn tool-btn-secondary tool-btn-sm code-editor-trigger-btn"
+            data-code-editor-target="shaderStudioVertexInput"
+            data-code-editor-lang="glsl"
+            data-code-editor-title="Vertex Shader (GLSL)"
+            title="Open Vertex Shader in full Code Editor"
+            aria-label="Open Vertex Shader in Code Editor"
+          >
+            <i class="app-icon" data-lucide="maximize-2"></i><span>Editor</span>
+          </button>
+        </div>
         <textarea id="shaderStudioVertexInput" class="tool-input shader-studio-code-area" rows="5" spellcheck="false"></textarea>
       </div>
 
       <div class="tool-control-group">
-        <label class="tool-label" for="shaderStudioFragmentInput">Fragment Shader (GLSL)</label>
+        <div class="code-field-header">
+          <label class="tool-label" for="shaderStudioFragmentInput">Fragment Shader (GLSL)</label>
+          <button
+            type="button"
+            class="tool-btn tool-btn-secondary tool-btn-sm code-editor-trigger-btn"
+            data-code-editor-target="shaderStudioFragmentInput"
+            data-code-editor-lang="glsl"
+            data-code-editor-title="Fragment Shader (GLSL)"
+            title="Open Fragment Shader in full Code Editor"
+            aria-label="Open Fragment Shader in Code Editor"
+          >
+            <i class="app-icon" data-lucide="maximize-2"></i><span>Editor</span>
+          </button>
+        </div>
         <textarea id="shaderStudioFragmentInput" class="tool-input shader-studio-code-area" rows="10" spellcheck="false"></textarea>
       </div>
     </div>

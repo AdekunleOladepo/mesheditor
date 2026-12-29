@@ -737,7 +737,7 @@ Rules for actions:
     try {
       const systemPrompt = this.buildSystemPrompt(question);
       const historyMessages = this.buildChatHistoryForLLM(systemPrompt);
-      const rawResponse = await aiAgent.sendPlainChat(historyMessages, this.abortController.signal);
+      const rawResponse = await aiAgent.sendPlainChat(historyMessages, this.abortController.signal, 'help_coach');
       const parsedReply = this.parseStructuredReply(rawResponse, question);
 
       this.messages.push({

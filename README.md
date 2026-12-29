@@ -339,6 +339,10 @@ Under **Settings (`⚙`) → Neural 3D Generators**, configure optional neural 3
 | **Hunyuan3D**           | `omlx`, `local_rest`, `gradio`, `fal`       | **Fast Textured Objects (`DiT` + `Paint`)**: Rapid generation of pre-textured game assets with baked UV albedo  |
 | **Hi3D (V1.0–V3.0)**    | `omlx`, `local_rest`, `gradio`, `replicate` | **Watertight 2K Meshes (`2k_print`)**: High-resolution, dense manifold geometry ready for direct 3D printing    |
 
+### AI Usage Dashboard & Token History
+
+Every LLM request across all built-in AI tools (AI 3D Agent, Shader Studio, Parametric Generator, Asset Pack, Material AI, Help Assistant, Game-Readiness Review, Smart Rigging, and AI Animation) is automatically recorded locally in **IndexedDB** (`mesheditor_ai_usage_db`) with timestamp, feature, provider, model, input/output tokens, and—when optional token prices are set under **Settings (`⚙`) → AI**—snapshotted USD cost estimates. Click the **AI Usage Dashboard** bar-chart icon next to **Settings** in the top-right toolbar to inspect KPI cards, interactive **Chart.js** charts (Usage Over Time, By Feature, By Model), filter by time range / feature / model, toggle between **Tokens** and **Cost (\$)**, review the recent requests table, or export CSV/JSON reports.
+
 Learn more about AI & MCP workflows at **[AI & MCP Guide](https://peer2p.github.io/mesheditor/ai-mcp.html)**.
 
 ---

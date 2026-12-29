@@ -31,3 +31,20 @@ export { MCPRelayService } from './MCPRelayService';
 export { RecentFilesService } from './RecentFilesService';
 export { PBRMaterialEditorModalService } from './PBRMaterialEditorModalService';
 export type { OpenPBRMaterialModalOptions } from './PBRMaterialEditorModalService';
+export { CodeEditorModalService, normalizeCodeEditorLanguage } from './CodeEditorModalService';
+export type { CodeEditorLanguage, OpenCodeEditorModalOptions } from './CodeEditorModalService';
+export {
+  AI_USAGE_FEATURE_LABELS,
+  AIUsageHistoryStore,
+  computeAIUsageCost,
+  resolveAIProviderLabel,
+  resolveAIUsageFeatureLabel,
+} from './AIUsageHistoryStore';
+export type {
+  AIUsageCostBreakdown,
+  AIUsageHistoryEntry,
+  AIUsageHistoryListener,
+  AIUsageHistoryStoreOptions,
+} from './AIUsageHistoryStore';
+export { AIUsageDashboardModalService } from './AIUsageDashboardModalService';
+export type { AIUsageMetricMode, AIUsageTimeRange } from './AIUsageDashboardModalService';

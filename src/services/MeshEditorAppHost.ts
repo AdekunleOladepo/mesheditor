@@ -121,6 +121,10 @@ export interface MeshEditorAppHost {
   closeExportDialog(): void;
   openMaterialEditorModal(materialOrRef?: any, options?: any): any;
   closeMaterialEditorModal(commit?: boolean): void;
+  openCodeEditorModal(options: any): boolean;
+  closeCodeEditorModal(apply?: boolean): void;
+  openAIUsageDashboardModal(): Promise<void>;
+  closeAIUsageDashboardModal(): void;
   openOptimizeActionDialog(): void;
   closeOptimizeActionDialog(): void;
   saveBabylonScene(): void;

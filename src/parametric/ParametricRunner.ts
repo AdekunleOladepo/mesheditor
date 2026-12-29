@@ -101,7 +101,8 @@ export class ParametricRunner {
           systemPrompt,
           userPrompt,
           images,
-          controller.signal
+          controller.signal,
+          'parametric_generator'
         );
       } else {
         rawReply = await aiAgent.sendPlainChat(
@@ -109,7 +110,8 @@ export class ParametricRunner {
             { role: 'system', content: systemPrompt },
             { role: 'user', content: userPrompt },
           ],
-          controller.signal
+          controller.signal,
+          'parametric_generator'
         );
       }
 
