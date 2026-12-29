@@ -1,4 +1,4 @@
-import { Color3, Material, Mesh, PBRMaterial, Quaternion, StandardMaterial, Texture, Vector3 } from '@babylonjs/core';
+import { Color3, Material, Mesh, PBRMaterial, Quaternion, StandardMaterial, Texture, TransformNode, Vector3 } from '@babylonjs/core';
 import * as dat from 'dat.gui';
 import type { PrimitiveShape } from '../types';
 import type { MeshEditorAppHost } from './MeshEditorAppHost';
@@ -365,38 +365,56 @@ export class InspectorGuiService {
       .name('Name')
       .listen()
       .onFinishChange((newName: string) => {
-        const mesh = this.app.service.selectedMesh;
-        const trimmed = (newName || '').trim();
-        if (!mesh || !trimmed || mesh.name === trimmed) return;
-        const prevName = mesh.name;
-        mesh.name = trimmed;
-        this.app.service.recordAction({
-          name: `Rename "${prevName}" to "${trimmed}"`,
-          undo: () => {
-            if (!mesh.isDisposed()) mesh.name = prevName;
-          },
-          redo: () => {
-            if (!mesh.isDisposed()) mesh.name = trimmed;
-          },
-        });
-        this.app.service.events.onSceneModified?.();
+        const node = this.getSingleSelectedNode();
+        if (!node) return;
+        const renamed = this.app.service.renameNode(node, newName);
+        if (!renamed) {
+          this.meshParams.name = node.name;
+          this.meshControllers['name']?.updateDisplay();
+        }
       });
 
     this.meshControllers['visible'] = this.guiMesh
       .add(this.meshParams, 'visible')
       .name('Visible')
       .onChange((v: boolean) => {
-        const mesh = this.app.service.selectedMesh;
-        if (!mesh || mesh.isVisible === v) return;
-        const prev = mesh.isVisible;
-        mesh.isVisible = v;
+        const node = this.getSingleSelectedNode();
+        if (!node) return;
+        if (node instanceof Mesh) {
+          if (node.isVisible === v) return;
+          const prev = node.isVisible;
+          node.isVisible = v;
+          this.app.service.recordAction({
+            name: `${v ? 'Show' : 'Hide'} "${node.name}"`,
+            undo: () => {
+              if (!node.isDisposed()) node.isVisible = prev;
+            },
+            redo: () => {
+              if (!node.isDisposed()) node.isVisible = v;
+            },
+          });
+          this.app.service.events.onSceneModified?.();
+          return;
+        }
+        const descMeshes = this.app.service.collectNodeAndDescendants(node).meshes;
+        if (descMeshes.length === 0) return;
+        const beforeStates = descMeshes.map((m) => ({ mesh: m, visible: m.isVisible }));
+        const anyChanged = beforeStates.some((s) => s.visible !== v);
+        if (!anyChanged) return;
+        for (const m of descMeshes) {
+          m.isVisible = v;
+        }
         this.app.service.recordAction({
-          name: `${v ? 'Show' : 'Hide'} "${mesh.name}"`,
+          name: `${v ? 'Show' : 'Hide'} "${node.name}"`,
           undo: () => {
-            if (!mesh.isDisposed()) mesh.isVisible = prev;
+            for (const s of beforeStates) {
+              if (!s.mesh.isDisposed()) s.mesh.isVisible = s.visible;
+            }
           },
           redo: () => {
-            if (!mesh.isDisposed()) mesh.isVisible = v;
+            for (const s of beforeStates) {
+              if (!s.mesh.isDisposed()) s.mesh.isVisible = v;
+            }
           },
         });
         this.app.service.events.onSceneModified?.();
@@ -404,7 +422,7 @@ export class InspectorGuiService {
 
     const fTransform = this.guiMesh.addFolder('Transform');
     let pendingMeshTransform: {
-      mesh: Mesh;
+      node: TransformNode;
       pos: Vector3;
       rot: Vector3;
       rotQuat: Quaternion | null;
@@ -412,15 +430,15 @@ export class InspectorGuiService {
     } | null = null;
 
     const capturePendingMeshTransform = () => {
-      const mesh = this.app.service.selectedMesh;
-      if (!mesh) return;
-      if (!pendingMeshTransform || pendingMeshTransform.mesh !== mesh) {
+      const node = this.getSingleSelectedNode();
+      if (!node) return;
+      if (!pendingMeshTransform || pendingMeshTransform.node !== node) {
         pendingMeshTransform = {
-          mesh,
-          pos: mesh.position.clone(),
-          rot: mesh.rotation.clone(),
-          rotQuat: mesh.rotationQuaternion ? mesh.rotationQuaternion.clone() : null,
-          scale: mesh.scaling.clone(),
+          node,
+          pos: node.position.clone(),
+          rot: node.rotation.clone(),
+          rotQuat: node.rotationQuaternion ? node.rotationQuaternion.clone() : null,
+          scale: node.scaling.clone(),
         };
       }
       this.isDraggingGuiSlider = true;
@@ -430,12 +448,12 @@ export class InspectorGuiService {
       this.isDraggingGuiSlider = false;
       const before = pendingMeshTransform;
       pendingMeshTransform = null;
-      if (!before || before.mesh.isDisposed()) return;
-      const mesh = before.mesh;
-      const afterPos = mesh.position.clone();
-      const afterRot = mesh.rotation.clone();
-      const afterRotQuat = mesh.rotationQuaternion ? mesh.rotationQuaternion.clone() : null;
-      const afterScale = mesh.scaling.clone();
+      if (!before || before.node.isDisposed()) return;
+      const node = before.node;
+      const afterPos = node.position.clone();
+      const afterRot = node.rotation.clone();
+      const afterRotQuat = node.rotationQuaternion ? node.rotationQuaternion.clone() : null;
+      const afterScale = node.scaling.clone();
 
       const posChanged = Vector3.DistanceSquared(before.pos, afterPos) > 1e-10;
       const scaleChanged = Vector3.DistanceSquared(before.scale, afterScale) > 1e-10;
@@ -446,22 +464,22 @@ export class InspectorGuiService {
 
       if (posChanged || rotChanged || scaleChanged) {
         this.app.service.recordAction({
-          name: `${label} "${mesh.name}"`,
+          name: `${label} "${node.name}"`,
           undo: () => {
-            if (mesh.isDisposed()) return;
-            mesh.position.copyFrom(before.pos);
-            mesh.rotation.copyFrom(before.rot);
-            mesh.rotationQuaternion = before.rotQuat ? before.rotQuat.clone() : null;
-            mesh.scaling.copyFrom(before.scale);
-            mesh.computeWorldMatrix(true);
+            if (node.isDisposed()) return;
+            node.position.copyFrom(before.pos);
+            node.rotation.copyFrom(before.rot);
+            node.rotationQuaternion = before.rotQuat ? before.rotQuat.clone() : null;
+            node.scaling.copyFrom(before.scale);
+            node.computeWorldMatrix(true);
           },
           redo: () => {
-            if (mesh.isDisposed()) return;
-            mesh.position.copyFrom(afterPos);
-            mesh.rotation.copyFrom(afterRot);
-            mesh.rotationQuaternion = afterRotQuat ? afterRotQuat.clone() : null;
-            mesh.scaling.copyFrom(afterScale);
-            mesh.computeWorldMatrix(true);
+            if (node.isDisposed()) return;
+            node.position.copyFrom(afterPos);
+            node.rotation.copyFrom(afterRot);
+            node.rotationQuaternion = afterRotQuat ? afterRotQuat.clone() : null;
+            node.scaling.copyFrom(afterScale);
+            node.computeWorldMatrix(true);
           },
         });
         this.app.service.events.onSceneModified?.();
@@ -473,9 +491,10 @@ export class InspectorGuiService {
       .step(0.05)
       .name('Pos X')
       .onChange((v: number) => {
-        if (!this.app.service.selectedMesh) return;
+        const node = this.getSingleSelectedNode();
+        if (!node) return;
         capturePendingMeshTransform();
-        this.app.service.selectedMesh.position.x = v;
+        node.position.x = v;
       })
       .onFinishChange(() => commitPendingMeshTransform('Move'));
     this.meshControllers['posY'] = fTransform
@@ -483,9 +502,10 @@ export class InspectorGuiService {
       .step(0.05)
       .name('Pos Y')
       .onChange((v: number) => {
-        if (!this.app.service.selectedMesh) return;
+        const node = this.getSingleSelectedNode();
+        if (!node) return;
         capturePendingMeshTransform();
-        this.app.service.selectedMesh.position.y = v;
+        node.position.y = v;
       })
       .onFinishChange(() => commitPendingMeshTransform('Move'));
     this.meshControllers['posZ'] = fTransform
@@ -493,9 +513,10 @@ export class InspectorGuiService {
       .step(0.05)
       .name('Pos Z')
       .onChange((v: number) => {
-        if (!this.app.service.selectedMesh) return;
+        const node = this.getSingleSelectedNode();
+        if (!node) return;
         capturePendingMeshTransform();
-        this.app.service.selectedMesh.position.z = v;
+        node.position.z = v;
       })
       .onFinishChange(() => commitPendingMeshTransform('Move'));
 
@@ -503,27 +524,30 @@ export class InspectorGuiService {
       .add(this.meshParams, 'rotX', -180, 180, 1)
       .name('Rot X°')
       .onChange((v: number) => {
-        if (!this.app.service.selectedMesh) return;
+        const node = this.getSingleSelectedNode();
+        if (!node) return;
         capturePendingMeshTransform();
-        this.app.service.setMeshRotationDegrees(this.app.service.selectedMesh, 'x', v);
+        this.app.service.setMeshRotationDegrees(node, 'x', v);
       })
       .onFinishChange(() => commitPendingMeshTransform('Rotate'));
     this.meshControllers['rotY'] = fTransform
       .add(this.meshParams, 'rotY', -180, 180, 1)
       .name('Rot Y°')
       .onChange((v: number) => {
-        if (!this.app.service.selectedMesh) return;
+        const node = this.getSingleSelectedNode();
+        if (!node) return;
         capturePendingMeshTransform();
-        this.app.service.setMeshRotationDegrees(this.app.service.selectedMesh, 'y', v);
+        this.app.service.setMeshRotationDegrees(node, 'y', v);
       })
       .onFinishChange(() => commitPendingMeshTransform('Rotate'));
     this.meshControllers['rotZ'] = fTransform
       .add(this.meshParams, 'rotZ', -180, 180, 1)
       .name('Rot Z°')
       .onChange((v: number) => {
-        if (!this.app.service.selectedMesh) return;
+        const node = this.getSingleSelectedNode();
+        if (!node) return;
         capturePendingMeshTransform();
-        this.app.service.setMeshRotationDegrees(this.app.service.selectedMesh, 'z', v);
+        this.app.service.setMeshRotationDegrees(node, 'z', v);
       })
       .onFinishChange(() => commitPendingMeshTransform('Rotate'));
 
@@ -531,27 +555,30 @@ export class InspectorGuiService {
       .add(this.meshParams, 'scaleX', 0.01, 20, 0.05)
       .name('Scale X')
       .onChange((v: number) => {
-        if (!this.app.service.selectedMesh) return;
+        const node = this.getSingleSelectedNode();
+        if (!node) return;
         capturePendingMeshTransform();
-        this.app.service.selectedMesh.scaling.x = v;
+        node.scaling.x = v;
       })
       .onFinishChange(() => commitPendingMeshTransform('Scale'));
     this.meshControllers['scaleY'] = fTransform
       .add(this.meshParams, 'scaleY', 0.01, 20, 0.05)
       .name('Scale Y')
       .onChange((v: number) => {
-        if (!this.app.service.selectedMesh) return;
+        const node = this.getSingleSelectedNode();
+        if (!node) return;
         capturePendingMeshTransform();
-        this.app.service.selectedMesh.scaling.y = v;
+        node.scaling.y = v;
       })
       .onFinishChange(() => commitPendingMeshTransform('Scale'));
     this.meshControllers['scaleZ'] = fTransform
       .add(this.meshParams, 'scaleZ', 0.01, 20, 0.05)
       .name('Scale Z')
       .onChange((v: number) => {
-        if (!this.app.service.selectedMesh) return;
+        const node = this.getSingleSelectedNode();
+        if (!node) return;
         capturePendingMeshTransform();
-        this.app.service.selectedMesh.scaling.z = v;
+        node.scaling.z = v;
       })
       .onFinishChange(() => commitPendingMeshTransform('Scale'));
     fTransform.open();
@@ -1528,23 +1555,36 @@ export class InspectorGuiService {
     }
   }
 
-  public updateMeshGUI(): void {
+  private getSingleSelectedNode(): TransformNode | null {
     const mesh = this.app.service.selectedMesh;
-    if (mesh) {
-      this.meshParams.name = mesh.name;
-      this.meshParams.visible = mesh.isVisible;
-      this.meshParams.posX = parseFloat(mesh.position.x.toFixed(3));
-      this.meshParams.posY = parseFloat(mesh.position.y.toFixed(3));
-      this.meshParams.posZ = parseFloat(mesh.position.z.toFixed(3));
+    if (mesh && !mesh.isDisposed()) return mesh;
+    const active = this.app.service.selectedNodes.filter((n) => n && !n.isDisposed());
+    if (active.length === 1) return active[0];
+    return null;
+  }
 
-      const rot = this.app.service.getMeshRotationDegrees(mesh);
+  public updateMeshGUI(): void {
+    const node = this.getSingleSelectedNode();
+    if (node) {
+      this.meshParams.name = node.name;
+      if (node instanceof Mesh) {
+        this.meshParams.visible = node.isVisible;
+      } else {
+        const descMeshes = this.app.service.collectNodeAndDescendants(node).meshes;
+        this.meshParams.visible = descMeshes.length === 0 ? true : descMeshes.some((m) => m.isVisible);
+      }
+      this.meshParams.posX = parseFloat(node.position.x.toFixed(3));
+      this.meshParams.posY = parseFloat(node.position.y.toFixed(3));
+      this.meshParams.posZ = parseFloat(node.position.z.toFixed(3));
+
+      const rot = this.app.service.getMeshRotationDegrees(node);
       this.meshParams.rotX = Math.round(rot.x);
       this.meshParams.rotY = Math.round(rot.y);
       this.meshParams.rotZ = Math.round(rot.z);
 
-      this.meshParams.scaleX = parseFloat(mesh.scaling.x.toFixed(3));
-      this.meshParams.scaleY = parseFloat(mesh.scaling.y.toFixed(3));
-      this.meshParams.scaleZ = parseFloat(mesh.scaling.z.toFixed(3));
+      this.meshParams.scaleX = parseFloat(node.scaling.x.toFixed(3));
+      this.meshParams.scaleY = parseFloat(node.scaling.y.toFixed(3));
+      this.meshParams.scaleZ = parseFloat(node.scaling.z.toFixed(3));
     } else {
       this.meshParams.name = this.app.service.selectedNodes.length > 0 ? `(${this.app.service.selectedNodes.length} objects)` : 'No selection';
       this.meshParams.visible = true;

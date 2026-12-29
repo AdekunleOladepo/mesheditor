@@ -26,6 +26,7 @@ export class OutlinerEditorTool extends AbstractEditorTool {
   <li><strong>Instant Filtering:</strong> Type in the search bar at the top to filter objects by name in real-time.</li>
   <li><strong>Submesh Hierarchy:</strong> Expand parent mesh nodes to inspect individual constituent submeshes, loose parts, and bones.</li>
   <li><strong>Selection & Focus:</strong> Click any mesh row in the tree to select it in the 3D viewport and highlight its bounding volume.</li>
+  <li><strong>Inline Rename:</strong> Click the pencil icon next to any group or mesh (or press <kbd>F2</kbd>) to rename it inline with full Undo support.</li>
   <li><strong>Quick Delete:</strong> Click the trash icon next to any selected item to safely delete it from the scene with full Undo support.</li>
 </ul>
 

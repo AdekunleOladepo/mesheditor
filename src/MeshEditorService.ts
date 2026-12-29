@@ -2482,6 +2482,58 @@ export class MeshEditorService {
     return list;
   }
 
+  public selectAllNodes(): TransformNode[] {
+    const targets: TransformNode[] = [];
+    const seen = new Set<TransformNode>();
+
+    const isEnabledNode = (n: TransformNode): boolean =>
+      !n.isDisposed() &&
+      !this.isEditorHelper(n) &&
+      (typeof n.isEnabled !== 'function' || n.isEnabled());
+
+    const hasEnabledGroupAncestor = (n: TransformNode): boolean => {
+      let parent = this.getNodeLogicalParent(n);
+      const visited = new Set<any>();
+      while (parent && !visited.has(parent)) {
+        visited.add(parent);
+        if (this.isGroupNode(parent) && isEnabledNode(parent as TransformNode)) {
+          return true;
+        }
+        parent = this.getNodeLogicalParent(parent);
+      }
+      return false;
+    };
+
+    // 1. Top-level editor groups (not nested inside another enabled group)
+    for (const g of this.groups) {
+      if (!isEnabledNode(g)) continue;
+      if (hasEnabledGroupAncestor(g)) continue;
+      if (!seen.has(g)) {
+        seen.add(g);
+        targets.push(g);
+      }
+    }
+
+    // 2. Top-level meshes not belonging to any enabled group
+    for (const m of this.importedMeshes) {
+      if (!isEnabledNode(m)) continue;
+      if (hasEnabledGroupAncestor(m)) continue;
+      if (!seen.has(m)) {
+        seen.add(m);
+        targets.push(m);
+      }
+    }
+
+    if (targets.length === 0) {
+      this.selectNodes([]);
+      this.events.onToast?.('No objects in the scene to select.', 'info');
+      return [];
+    }
+
+    this.selectNodes(targets);
+    return targets;
+  }
+
   /* =========================================================================
      3. UNDO / REDO HISTORY
      ========================================================================= */
@@ -2709,6 +2761,62 @@ export class MeshEditorService {
     this.updateStats();
     this.events.onSceneModified?.();
     this.events.onToast?.(`Ungrouped ${groupsToUngroup.length} group(s)!`, 'success');
+  }
+
+  public renameNode(node: TransformNode | null | undefined, newName: string): boolean {
+    if (!node || node.isDisposed()) return false;
+    const trimmed = (newName || '').trim();
+    if (!trimmed || node.name === trimmed) return false;
+
+    const prevName = node.name;
+    node.name = trimmed;
+    this.recordAction({
+      name: `Rename "${prevName}" to "${trimmed}"`,
+      undo: () => {
+        if (!node.isDisposed()) {
+          node.name = prevName;
+        }
+      },
+      redo: () => {
+        if (!node.isDisposed()) {
+          node.name = trimmed;
+        }
+      },
+    });
+    this.events.onSceneModified?.();
+    return true;
+  }
+
+  public getSelectedGroupForExport(): TransformNode | null {
+    const activeSelected = this.selectedNodes.filter((n) => n && !n.isDisposed());
+    if (activeSelected.length !== 1) return null;
+    const only = activeSelected[0];
+    if (this.isGroupNode(only)) {
+      return only;
+    }
+    if (
+      !(only instanceof AbstractMesh) &&
+      only.getChildMeshes().length > 0 &&
+      Boolean((only.name || '').trim()) &&
+      only.name !== '__root__'
+    ) {
+      return only;
+    }
+    return null;
+  }
+
+  public getSuggestedExportFilename(selectedOnly?: boolean): string {
+    const selectedGroup = this.getSelectedGroupForExport();
+    if (selectedGroup && (selectedGroup.name || '').trim() && selectedOnly !== false) {
+      return this.sanitizeSceneName(selectedGroup.name);
+    }
+    if (selectedOnly) {
+      const activeSelected = this.selectedNodes.filter((n) => n && !n.isDisposed());
+      if (activeSelected.length === 1 && (activeSelected[0].name || '').trim()) {
+        return this.sanitizeSceneName(activeSelected[0].name);
+      }
+    }
+    return this.getSceneName();
   }
 
   /* =========================================================================
@@ -3371,7 +3479,7 @@ export class MeshEditorService {
     return anyNotWireframe;
   }
 
-  public setMeshRotationDegrees(mesh: Mesh, axis: 'x' | 'y' | 'z', degrees: number): void {
+  public setMeshRotationDegrees(mesh: TransformNode, axis: 'x' | 'y' | 'z', degrees: number): void {
     const rad = (degrees * Math.PI) / 180;
     if (mesh.rotationQuaternion) {
       const euler = mesh.rotationQuaternion.toEulerAngles();
@@ -3382,7 +3490,7 @@ export class MeshEditorService {
     }
   }
 
-  public getMeshRotationDegrees(mesh: Mesh): Vector3 {
+  public getMeshRotationDegrees(mesh: TransformNode): Vector3 {
     if (mesh.rotationQuaternion) {
       const euler = mesh.rotationQuaternion.toEulerAngles();
       return new Vector3(
@@ -11323,10 +11431,14 @@ export class MeshEditorService {
   }
 
   public async exportCurrentModel(options?: Partial<ExportOptions>): Promise<void> {
+    const selectedOnly = options?.selectedOnly ?? this.exportParams.selectedOnly ?? false;
+    const defaultFilename = selectedOnly
+      ? this.getSuggestedExportFilename(true)
+      : this.exportParams.filename || this.sceneName;
     const opts: ExportOptions = {
       format: (options?.format || this.exportParams.format || 'glb') as ExportOptions['format'],
-      filename: this.sanitizeSceneName(options?.filename || this.exportParams.filename || this.sceneName),
-      selectedOnly: options?.selectedOnly ?? this.exportParams.selectedOnly ?? false,
+      filename: this.sanitizeSceneName(options?.filename || defaultFilename),
+      selectedOnly,
       compression: options?.compression ?? this.exportParams.compression,
       textureOptimization: options?.textureOptimization ?? this.exportParams.textureOptimization,
     };

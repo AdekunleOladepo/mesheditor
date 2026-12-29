@@ -1500,6 +1500,14 @@ export const HELP_ASSISTANT_TOPICS: HelpTopicDefinition[] = [
               <td>Redo action</td>
             </tr>
             <tr>
+              <td><span class="shortcut-tag">Cmd+A / Ctrl+A</span></td>
+              <td>Select all objects in the scene</td>
+            </tr>
+            <tr>
+              <td><span class="shortcut-tag">F2</span></td>
+              <td>Rename selected group or object in Scene Objects</td>
+            </tr>
+            <tr>
               <td><span class="shortcut-tag">Cmd+G / Ctrl+G</span></td>
               <td>Group selected meshes (Shift+Cmd+G to ungroup)</td>
             </tr>

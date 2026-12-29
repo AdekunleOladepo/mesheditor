@@ -1,4 +1,4 @@
-import { Engine } from '@babylonjs/core';
+import { Engine, TransformNode } from '@babylonjs/core';
 import { createDefaultPlatformAdapter, MeshEditorPlatformAdapter } from './adapters';
 import { MeshEditorService } from './MeshEditorService';
 import { MenuItemDefinition, MeshEditorPlugin, PluginManager, ToolbarButtonDefinition } from './plugin';
@@ -909,6 +909,11 @@ export class MeshEditorApp {
       this.closeAllDropdowns();
       if (this.isAIGenerating) return;
       this.openOptimizeActionDialog();
+    });
+    this.getElement('btnSelectAll')?.addEventListener('click', () => {
+      this.closeAllDropdowns();
+      if (this.isAIGenerating) return;
+      this.service.selectAllNodes();
     });
     document.getElementById('btnGroup')?.addEventListener('click', () => {
       this.closeAllDropdowns();
@@ -2171,6 +2176,13 @@ export class MeshEditorApp {
 
   public syncOutlinerSelection(): void {
     this.sceneOutliner.syncSelection();
+  }
+
+  public startRenamingOutlinerNode(node: TransformNode): boolean {
+    if (!this.isDialogOpen('dialog-outliner')) {
+      this.toggleDialog('dialog-outliner', true);
+    }
+    return this.sceneOutliner.startRenamingNode(node);
   }
 
   /* =========================================================================

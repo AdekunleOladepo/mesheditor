@@ -750,7 +750,11 @@ function createApplicationMenu() {
           accelerator: 'CmdOrCtrl+V',
           click: () => sendMenuCommand('edit:paste'),
         },
-        { role: 'selectAll' },
+        {
+          label: 'Select All',
+          accelerator: 'CmdOrCtrl+A',
+          click: () => sendMenuCommand('edit:select-all'),
+        },
         { type: 'separator' },
         {
           label: 'Duplicate Mesh',

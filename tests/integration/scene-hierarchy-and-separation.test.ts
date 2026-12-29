@@ -323,4 +323,196 @@ describe('Scene Hierarchy Tree, Selection-Aware Operations & Loose Parts Separat
       expect(box.isVisible).toBe(false);
     });
   });
+
+  describe('4. Group Renaming & Selected Group Export Filename Suggestion', () => {
+    it('renames a group inline in the Outliner via the rename button and F2 shortcut with Undo/Redo', () => {
+      const m1 = MeshBuilder.CreateBox('SwordBlade', { size: 1 }, service.scene);
+      const m2 = MeshBuilder.CreateBox('SwordHilt', { size: 0.4 }, service.scene);
+      service.importedMeshes.push(m1, m2);
+
+      service.selectNodes([m1, m2]);
+      const group = service.groupSelected();
+      expect(group).not.toBeNull();
+      const initialName = group!.name;
+
+      app.updateOutliner();
+      const outliner = container.querySelector('#outlinerTreeContainer') as HTMLElement;
+      const groupRow = outliner.querySelector(`.outliner-item[data-node-id="${group!.uniqueId}"]`) as HTMLElement;
+      expect(groupRow).not.toBeNull();
+
+      // Click the rename button on the group row
+      const renameBtn = groupRow.querySelector('.outliner-btn-rename') as HTMLButtonElement;
+      expect(renameBtn).not.toBeNull();
+      renameBtn.click();
+
+      const renameInput = groupRow.querySelector('.outliner-rename-input') as HTMLInputElement;
+      expect(renameInput).not.toBeNull();
+      expect(renameInput.value).toBe(initialName);
+
+      // Escape cancels without changing the name
+      renameInput.value = 'Canceled_Name';
+      renameInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      expect(group!.name).toBe(initialName);
+
+      // F2 opens inline rename for the selected group and Enter commits it
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }));
+      const f2Row = outliner.querySelector(`.outliner-item[data-node-id="${group!.uniqueId}"]`) as HTMLElement;
+      const f2Input = f2Row.querySelector('.outliner-rename-input') as HTMLInputElement;
+      expect(f2Input).not.toBeNull();
+
+      f2Input.value = 'Medieval_Sword';
+      f2Input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+
+      expect(group!.name).toBe('Medieval_Sword');
+      expect(outliner.textContent).toContain('Medieval_Sword');
+
+      // Undo restores original group name; Redo reapplies renamed name
+      service.undo();
+      expect(group!.name).toBe(initialName);
+      expect(outliner.textContent).toContain(initialName);
+
+      service.redo();
+      expect(group!.name).toBe('Medieval_Sword');
+      expect(outliner.textContent).toContain('Medieval_Sword');
+    });
+
+    it('displays and renames a selected group in the Mesh Properties inspector', () => {
+      const m1 = MeshBuilder.CreateBox('BarrelBody', { size: 1 }, service.scene);
+      const m2 = MeshBuilder.CreateBox('BarrelHoops', { size: 1.05 }, service.scene);
+      service.importedMeshes.push(m1, m2);
+
+      service.selectNodes([m1, m2]);
+      const group = service.groupSelected()!;
+      expect(service.selectedMesh).toBeNull();
+      expect(service.selectedNodes).toEqual([group]);
+
+      app.inspectorGui.updateMeshGUI();
+      expect(app.inspectorGui.meshParams.name).toBe(group.name);
+
+      // Trigger inspector Name controller finish-change callback
+      const nameController = app.inspectorGui.meshControllers['name'] as any;
+      expect(nameController).toBeDefined();
+      nameController.setValue('Oak_Barrel');
+      if (typeof nameController.__onFinishChange === 'function') {
+        nameController.__onFinishChange('Oak_Barrel');
+      }
+
+      expect(group.name).toBe('Oak_Barrel');
+      expect(app.inspectorGui.meshParams.name).toBe('Oak_Barrel');
+    });
+
+    it('suggests the selected group name as the export filename and preserves scene name on selected-only export', async () => {
+      service.setSceneName('village_scene');
+
+      const m1 = MeshBuilder.CreateBox('ChestBase', { size: 1 }, service.scene);
+      const m2 = MeshBuilder.CreateBox('ChestLid', { size: 0.8 }, service.scene);
+      const unrelated = MeshBuilder.CreateBox('RoadStone', { size: 1 }, service.scene);
+      service.importedMeshes.push(m1, m2, unrelated);
+
+      service.selectNodes([m1, m2]);
+      const group = service.groupSelected()!;
+      service.renameNode(group, 'Treasure_Chest');
+
+      // Group is selected -> opening Export dialog immediately suggests the group name
+      service.selectNodes([group]);
+      app.openExportDialog();
+
+      const filenameInput = container.querySelector('#exportFilenameInput') as HTMLInputElement;
+      const selectedOnlyCheckbox = container.querySelector('#exportSelectedOnlyCheckbox') as HTMLInputElement;
+      const details = container.querySelector('#exportSelectionDetails') as HTMLElement;
+      expect(filenameInput.value).toBe('Treasure_Chest');
+
+      // Checking "Export selected objects only" keeps the group name and displays group mesh count
+      selectedOnlyCheckbox.checked = true;
+      selectedOnlyCheckbox.dispatchEvent(new Event('change'));
+      expect(filenameInput.value).toBe('Treasure_Chest');
+      expect(details.textContent).toContain('Group "Treasure_Chest" (2 meshes)');
+
+      // Unchecking "Export selected objects only" switches untouched filename back to scene name
+      selectedOnlyCheckbox.checked = false;
+      selectedOnlyCheckbox.dispatchEvent(new Event('change'));
+      expect(filenameInput.value).toBe('village_scene');
+
+      // Checking it back on restores the selected group name suggestion
+      selectedOnlyCheckbox.checked = true;
+      selectedOnlyCheckbox.dispatchEvent(new Event('change'));
+      expect(filenameInput.value).toBe('Treasure_Chest');
+
+      // Confirming selected-only export uses the group filename and does NOT overwrite the scene name
+      const exportSpy = vi.spyOn(service, 'exportCurrentModel').mockResolvedValue(undefined as any);
+      const btnConfirm = container.querySelector('#btnConfirmExport') as HTMLButtonElement;
+      btnConfirm.click();
+
+      expect(exportSpy).toHaveBeenCalledWith({
+        filename: 'Treasure_Chest',
+        format: 'glb',
+        selectedOnly: true,
+      });
+      expect(service.getSceneName()).toBe('village_scene');
+    });
+
+    it('does not overwrite a user-typed export filename when toggling Export selected objects only', () => {
+      service.setSceneName('dungeon_pack');
+
+      const m1 = MeshBuilder.CreateBox('TorchBody', { size: 1 }, service.scene);
+      const m2 = MeshBuilder.CreateBox('TorchFlame', { size: 0.4 }, service.scene);
+      service.importedMeshes.push(m1, m2);
+
+      service.selectNodes([m1, m2]);
+      const group = service.groupSelected()!;
+      service.renameNode(group, 'Wall_Torch');
+      service.selectNodes([group]);
+
+      app.openExportDialog();
+      const filenameInput = container.querySelector('#exportFilenameInput') as HTMLInputElement;
+      const selectedOnlyCheckbox = container.querySelector('#exportSelectedOnlyCheckbox') as HTMLInputElement;
+
+      expect(filenameInput.value).toBe('Wall_Torch');
+
+      // User manually edits filename
+      filenameInput.value = 'Custom_Export_Name';
+      filenameInput.dispatchEvent(new Event('input'));
+
+      // Toggling checkbox preserves user's manual filename
+      selectedOnlyCheckbox.checked = true;
+      selectedOnlyCheckbox.dispatchEvent(new Event('change'));
+      expect(filenameInput.value).toBe('Custom_Export_Name');
+
+      selectedOnlyCheckbox.checked = false;
+      selectedOnlyCheckbox.dispatchEvent(new Event('change'));
+      expect(filenameInput.value).toBe('Custom_Export_Name');
+    });
+
+    it('selects all top-level groups and loose meshes via Ctrl/Cmd+A without double-selecting group children', () => {
+      const gChild1 = MeshBuilder.CreateBox('GroupedPartA', { size: 1 }, service.scene);
+      const gChild2 = MeshBuilder.CreateBox('GroupedPartB', { size: 1 }, service.scene);
+      const loose1 = MeshBuilder.CreateSphere('LooseOrb', { diameter: 1 }, service.scene);
+      const loose2 = MeshBuilder.CreateCylinder('LoosePillar', { height: 2, diameter: 0.6 }, service.scene);
+      service.importedMeshes.push(gChild1, gChild2, loose1, loose2);
+
+      // Put gChild1 & gChild2 into a group, then clear selection
+      service.selectNodes([gChild1, gChild2]);
+      const group = service.groupSelected()!;
+      service.selectNodes([]);
+      expect(service.selectedNodes.length).toBe(0);
+
+      // Press Ctrl+A
+      const ev = new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true });
+      window.dispatchEvent(ev);
+
+      expect(ev.defaultPrevented).toBe(true);
+      expect(service.selectedNodes).toEqual([group, loose1, loose2]);
+      expect(service.selectedNodes).not.toContain(gChild1);
+      expect(service.selectedNodes).not.toContain(gChild2);
+
+      // Does not hijack Ctrl/Cmd+A while typing in an input field
+      service.selectNodes([]);
+      const searchInput = container.querySelector('#outlinerSearch') as HTMLInputElement;
+      searchInput.focus();
+      const inputEv = new KeyboardEvent('keydown', { key: 'a', metaKey: true, bubbles: true, cancelable: true });
+      searchInput.dispatchEvent(inputEv);
+      expect(inputEv.defaultPrevented).toBe(false);
+      expect(service.selectedNodes.length).toBe(0);
+    });
+  });
 });

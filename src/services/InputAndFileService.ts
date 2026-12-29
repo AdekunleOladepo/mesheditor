@@ -414,7 +414,7 @@ export class InputAndFileService {
           this.app.service.focusOnSelected();
         } else if ((e.metaKey || e.ctrlKey) && key === 'z') {
           e.preventDefault();
-        } else if ((e.metaKey || e.ctrlKey) && (key === 'y' || key === 'g' || key === 'v' || key === 'd')) {
+        } else if ((e.metaKey || e.ctrlKey) && (key === 'y' || key === 'g' || key === 'v' || key === 'd' || key === 'a')) {
           e.preventDefault();
         } else if (e.key === 'Delete' || e.key === 'Backspace') {
           e.preventDefault();
@@ -430,6 +430,9 @@ export class InputAndFileService {
       } else if ((e.metaKey || e.ctrlKey) && key === 'y') {
         e.preventDefault();
         this.app.service.redo();
+      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && key === 'a') {
+        e.preventDefault();
+        this.app.service.selectAllNodes();
       } else if ((e.metaKey || e.ctrlKey) && key === 'g') {
         e.preventDefault();
         if (e.shiftKey) this.app.service.ungroupSelected();
@@ -518,6 +521,12 @@ export class InputAndFileService {
         document.getElementById('btnGizmoBounds')?.click();
       } else if (key === 'f') {
         this.app.service.focusOnSelected();
+      } else if (e.key === 'F2' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        const activeSelected = this.app.service.selectedNodes.filter((n) => n && !n.isDisposed());
+        if (activeSelected.length === 1) {
+          e.preventDefault();
+          this.app.startRenamingOutlinerNode(activeSelected[0]);
+        }
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         this.app.service.deleteSelected();
       } else if (e.key === 'Escape') {

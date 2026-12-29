@@ -87,6 +87,49 @@ function escapeHtml(raw: string): string {
 }
 
 /**
+ * Normalizes a CSS color string into a format guaranteed to be parsed by Canvas 2D
+ * and Chart.js (`@kurkle/color`), rejecting unresolved `light-dark()` / `color-mix()` / `var()`
+ * expressions and converting CSS Color 4 `color(srgb r g b [/ a])` to `rgb(...)` / `rgba(...)`.
+ */
+export function normalizeCanvasColor(raw: string | null | undefined): string | null {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return null;
+
+  if (/\b(?:light-dark|color-mix|var)\s*\(/i.test(trimmed)) {
+    return null;
+  }
+
+  const srgbMatch = trimmed.match(
+    /^color\(\s*srgb\s+([+-]?\d*\.?\d+(?:e[+-]?\d+)?%?)\s+([+-]?\d*\.?\d+(?:e[+-]?\d+)?%?)\s+([+-]?\d*\.?\d+(?:e[+-]?\d+)?%?)(?:\s*\/\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?%?))?\s*\)$/i
+  );
+  if (srgbMatch) {
+    const parseChannel = (token: string): number => {
+      const n = parseFloat(token);
+      if (!Number.isFinite(n)) return 0;
+      const frac = token.endsWith('%') ? n / 100 : n;
+      return Math.max(0, Math.min(255, Math.round(frac * 255)));
+    };
+    const r = parseChannel(srgbMatch[1]);
+    const g = parseChannel(srgbMatch[2]);
+    const b = parseChannel(srgbMatch[3]);
+    if (srgbMatch[4] !== undefined) {
+      const rawA = parseFloat(srgbMatch[4]);
+      const a = Number.isFinite(rawA)
+        ? Math.max(0, Math.min(1, srgbMatch[4].endsWith('%') ? rawA / 100 : rawA))
+        : 1;
+      return a >= 0.999 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${Number(a.toFixed(3))})`;
+    }
+    return `rgb(${r}, ${g}, ${b})`;
+  }
+
+  if (/^(?:#[0-9a-f]{3,8}|(?:rgb|rgba|hsl|hsla)\s*\()/i.test(trimmed)) {
+    return trimmed;
+  }
+
+  return null;
+}
+
+/**
  * Interactive AI Usage Dashboard modal backed by IndexedDB (`AIUsageHistoryStore`)
  * and Chart.js visualizations. Shows token & cost trends over time, breakdowns by
  * feature and model/provider, KPI summary cards, and a filterable activity table.
@@ -444,30 +487,81 @@ export class AIUsageDashboardModalService {
   }
 
   private getThemePalette(): ThemeChartPalette {
+    const probeHost = this.getModal() || this.app.rootContainer;
     const style =
-      typeof getComputedStyle === 'function'
+      typeof getComputedStyle === 'function' && probeHost
+        ? getComputedStyle(probeHost)
+        : null;
+    const rootStyle =
+      typeof getComputedStyle === 'function' &&
+      this.app.rootContainer &&
+      this.app.rootContainer !== probeHost
         ? getComputedStyle(this.app.rootContainer)
         : null;
-    const read = (prop: string, fallback: string) => {
-      const val = style?.getPropertyValue(prop)?.trim();
-      return val || fallback;
+
+    const isTransparent = (val: string): boolean => {
+      const compact = val.toLowerCase().replace(/\s+/g, '');
+      return (
+        compact === 'transparent' ||
+        compact === 'rgba(0,0,0,0)' ||
+        compact === 'rgb(0,0,0,0)' ||
+        compact === 'rgb(000/0)'
+      );
     };
-    const accent = read('--accent-color', '#2f81f7');
-    const success = read('--success-color', '#3fb950');
-    const warning = read('--warning-color', '#d29922');
-    const danger = read('--danger-color', '#f85149');
-    return {
-      textPrimary: read('--text-primary', '#f0f6fc'),
-      textSecondary: read('--text-secondary', '#8b949e'),
-      textMuted: read('--text-muted', '#6e7681'),
-      borderColor: read('--border-color', 'rgba(240, 246, 252, 0.12)'),
-      gridColor: 'rgba(139, 148, 158, 0.16)',
-      panelBg: read('--bg-panel', '#161b22'),
-      accent,
-      inputBar: accent,
-      outputBar: '#a371f7',
-      series: [accent, '#a371f7', success, warning, '#39c5cf', '#f778ba', danger],
+
+    let probe: HTMLSpanElement | null = null;
+    if (probeHost && typeof document !== 'undefined' && typeof getComputedStyle === 'function') {
+      probe = document.createElement('span');
+      probe.style.position = 'absolute';
+      probe.style.visibility = 'hidden';
+      probe.style.pointerEvents = 'none';
+      probeHost.appendChild(probe);
+    }
+
+    const read = (prop: string, fallback: string): string => {
+      if (probe) {
+        probe.style.backgroundColor = '';
+        probe.style.backgroundColor = `var(${prop}, ${fallback})`;
+        const computed = getComputedStyle(probe).backgroundColor?.trim();
+        if (computed) {
+          const normalized = normalizeCanvasColor(computed);
+          if (normalized && !isTransparent(normalized)) {
+            return normalized;
+          }
+        }
+      }
+
+      const raw =
+        style?.getPropertyValue(prop)?.trim() ||
+        rootStyle?.getPropertyValue(prop)?.trim();
+      const normalizedRaw = normalizeCanvasColor(raw);
+      if (normalizedRaw && !isTransparent(normalizedRaw)) {
+        return normalizedRaw;
+      }
+
+      return fallback;
     };
+
+    try {
+      const accent = read('--accent-color', '#2f81f7');
+      const success = read('--success-color', '#3fb950');
+      const warning = read('--warning-color', '#d29922');
+      const danger = read('--danger-color', '#f85149');
+      return {
+        textPrimary: read('--text-primary', '#f0f6fc'),
+        textSecondary: read('--text-secondary', '#8b949e'),
+        textMuted: read('--text-muted', '#6e7681'),
+        borderColor: read('--border-color', 'rgba(240, 246, 252, 0.12)'),
+        gridColor: 'rgba(139, 148, 158, 0.16)',
+        panelBg: read('--bg-panel', '#161b22'),
+        accent,
+        inputBar: accent,
+        outputBar: '#a371f7',
+        series: [accent, '#a371f7', success, warning, '#39c5cf', '#f778ba', danger],
+      };
+    } finally {
+      probe?.remove();
+    }
   }
 
   public renderDashboard(): void {

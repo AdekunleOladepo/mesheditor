@@ -213,6 +213,13 @@ export class ElectronPlatformAdapter implements MeshEditorPlatformAdapter {
             app.service.pasteAtCursor();
           }
           break;
+        case 'edit:select-all':
+          if (inTextInput) {
+            this.bridge?.performEditAction?.('selectAll');
+          } else if (!modalOpen) {
+            app.service.selectAllNodes();
+          }
+          break;
         case 'edit:duplicate':
           if (!inTextInput && !modalOpen) {
             app.service.duplicateSelectedMesh();

@@ -7,9 +7,100 @@ export class SceneOutlinerService {
   public collapsedNodeIds: Set<string> = new Set<string>();
   private lastScrolledSelectionKey: string = '';
   private rowByNodeId: Map<string, HTMLElement> = new Map();
+  private nodeById: Map<string, Node> = new Map();
   private selectedNodeIdsInDom: Set<string> = new Set();
 
   constructor(private readonly app: MeshEditorAppHost) {}
+
+  public startRenamingNode(node: TransformNode): boolean {
+    if (!node || node.isDisposed() || this.app.isAIGenerating) return false;
+    if (!this.app.outlinerTreeContainer) return false;
+
+    const nodeIdStr = String(node.uniqueId);
+
+    // Ensure any collapsed ancestors are expanded so the row is mounted
+    let ancestor = this.getLogicalParent(node);
+    const visitedAncestors = new Set<Node>();
+    let expandedAncestor = false;
+    while (ancestor && !visitedAncestors.has(ancestor)) {
+      visitedAncestors.add(ancestor);
+      if (this.collapsedNodeIds.delete(String(ancestor.uniqueId))) {
+        expandedAncestor = true;
+      }
+      ancestor = this.getLogicalParent(ancestor);
+    }
+
+    if (expandedAncestor || !this.rowByNodeId.has(nodeIdStr)) {
+      this.updateOutliner();
+    }
+
+    const row = this.rowByNodeId.get(nodeIdStr);
+    if (!row) return false;
+
+    const existingInput = row.querySelector<HTMLInputElement>('.outliner-rename-input');
+    if (existingInput) {
+      existingInput.focus();
+      existingInput.select();
+      return true;
+    }
+
+    const nameSpan = row.querySelector<HTMLElement>('.outliner-item-name');
+    if (!nameSpan) return false;
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'outliner-rename-input';
+    input.value = node.name || '';
+    input.setAttribute('aria-label', 'Rename object');
+    input.spellcheck = false;
+    input.autocomplete = 'off';
+
+    const originalDisplay = nameSpan.style.display;
+    nameSpan.style.display = 'none';
+    nameSpan.insertAdjacentElement('afterend', input);
+
+    let finished = false;
+    const finish = (commit: boolean) => {
+      if (finished) return;
+      finished = true;
+      const nextValue = input.value;
+      input.remove();
+      nameSpan.style.display = originalDisplay;
+
+      if (commit) {
+        const renamed = this.app.service.renameNode(node, nextValue);
+        if (renamed) {
+          this.app.showToast(`Renamed to "${node.name}"`, 'info');
+        }
+      }
+    };
+
+    const stopRowEvent = (e: Event) => {
+      e.stopPropagation();
+    };
+    input.addEventListener('click', stopRowEvent);
+    input.addEventListener('dblclick', stopRowEvent);
+    input.addEventListener('mousedown', stopRowEvent);
+    input.addEventListener('pointerdown', stopRowEvent);
+    input.addEventListener('keydown', (e: KeyboardEvent) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        finish(true);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        finish(false);
+      }
+    });
+    input.addEventListener('blur', () => {
+      finish(true);
+    });
+
+    this.scrollSelectionIntoView(this.app.outlinerTreeContainer as HTMLElement, nodeIdStr);
+    input.focus();
+    input.select();
+    return true;
+  }
 
   public setSearchFilter(value: string): void {
     this.searchFilter = value;
@@ -145,6 +236,7 @@ export class SceneOutlinerService {
     const prevScrollTop = scrollContainer.scrollTop;
     container.innerHTML = '';
     this.rowByNodeId.clear();
+    this.nodeById.clear();
     this.selectedNodeIdsInDom.clear();
 
     const filter = this.searchFilter.toLowerCase().trim();
@@ -346,6 +438,7 @@ export class SceneOutlinerService {
       row.style.paddingLeft = `${6 + depth * 14}px`;
 
       this.rowByNodeId.set(nodeIdStr, row);
+      this.nodeById.set(nodeIdStr, node);
       if (isSelected) {
         this.selectedNodeIdsInDom.add(nodeIdStr);
       }
@@ -546,7 +639,23 @@ export class SceneOutlinerService {
       });
       actions.appendChild(btnWire);
 
-      // 4. Ungroup (if isGroup)
+      // 4. Rename
+      if (node instanceof TransformNode) {
+        const btnRename = document.createElement('button');
+        btnRename.className = 'outliner-btn outliner-btn-mutate outliner-btn-rename';
+        btnRename.innerHTML = '<i class="app-icon" data-lucide="pencil"></i>';
+        btnRename.title = 'Rename (F2)';
+        btnRename.setAttribute('aria-label', `Rename ${node.name || 'object'}`);
+        btnRename.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (this.app.isAIGenerating) return;
+          this.app.service.selectNodes([node]);
+          this.startRenamingNode(node);
+        });
+        actions.appendChild(btnRename);
+      }
+
+      // 5. Ungroup (if isGroup)
       if (isGroup) {
         const btnUngroup = document.createElement('button');
         btnUngroup.className = 'outliner-btn outliner-btn-mutate';
@@ -561,7 +670,7 @@ export class SceneOutlinerService {
         actions.appendChild(btnUngroup);
       }
 
-      // 5. Delete (deletes node and all its children)
+      // 6. Delete (deletes node and all its children)
       const btnDel = document.createElement('button');
       btnDel.className = 'outliner-btn outliner-btn-mutate';
       btnDel.innerHTML = '<i class="app-icon" data-lucide="trash-2"></i>';

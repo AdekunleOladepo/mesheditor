@@ -7,6 +7,7 @@ import {
   resolveAIProviderLabel,
   resolveAIUsageFeatureLabel,
 } from '../../src/services/AIUsageHistoryStore';
+import { normalizeCanvasColor } from '../../src/services/AIUsageDashboardModalService';
 
 describe('AI Usage History & Dashboard Integration Tests', () => {
   let container: HTMLElement;
@@ -176,5 +177,32 @@ describe('AI Usage History & Dashboard Integration Tests', () => {
     expect(JSON.parse(store.exportAsJson())).toHaveLength(1);
     await store.clear();
     expect(store.getEntries()).toHaveLength(0);
+  });
+
+  it('normalizes modern CSS theme colors so Chart.js never receives unresolved light-dark() or color-mix() strings', () => {
+    expect(normalizeCanvasColor('#2f81f7')).toBe('#2f81f7');
+    expect(normalizeCanvasColor('rgb(47, 129, 247)')).toBe('rgb(47, 129, 247)');
+    expect(normalizeCanvasColor('rgba(47, 129, 247, 0.5)')).toBe('rgba(47, 129, 247, 0.5)');
+    expect(normalizeCanvasColor('color(srgb 0.1843 0.5059 0.9686)')).toBe('rgb(47, 129, 247)');
+    expect(normalizeCanvasColor('color(srgb 0.9412 0.9647 0.9882 / 0.15)')).toBe('rgba(240, 246, 252, 0.15)');
+
+    // Unresolved CSS functions must be rejected so palette falls back to valid Canvas colors instead of black
+    expect(normalizeCanvasColor('light-dark(#0969da, #2f81f7)')).toBeNull();
+    expect(normalizeCanvasColor('color-mix(in srgb, var(--text-primary) 68%, var(--bg-primary))')).toBeNull();
+    expect(normalizeCanvasColor('var(--ui-accent-dark)')).toBeNull();
+
+    // When container has raw light-dark() CSS variables, getThemePalette must never return light-dark() or black
+    app.rootContainer.style.setProperty('--accent-color', 'light-dark(#0969da, #2f81f7)');
+    app.rootContainer.style.setProperty('--text-secondary', 'color-mix(in srgb, #f0f6fc 68%, #0b0e14)');
+    const palette = (app.aiUsageDashboardModal as any).getThemePalette();
+    expect(palette.accent).not.toContain('light-dark');
+    expect(palette.accent).toBe('#2f81f7');
+    expect(palette.textSecondary).not.toContain('color-mix');
+
+    // When a custom plain hex accent color is set, palette picks it up cleanly
+    app.rootContainer.style.setProperty('--accent-color', '#ff6600');
+    const customPalette = (app.aiUsageDashboardModal as any).getThemePalette();
+    expect(customPalette.accent).toBe('#ff6600');
+    expect(customPalette.inputBar).toBe('#ff6600');
   });
 });

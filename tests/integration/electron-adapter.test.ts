@@ -55,6 +55,7 @@ describe('ElectronPlatformAdapter Integration Tests', () => {
         redo: vi.fn(),
         copySelected: vi.fn(),
         pasteAtCursor: vi.fn(),
+        selectAllNodes: vi.fn(),
         duplicateSelectedMesh: vi.fn(),
         deleteSelected: vi.fn(),
         groupSelected: vi.fn(),
@@ -253,6 +254,7 @@ describe('ElectronPlatformAdapter Integration Tests', () => {
 
       await mockBridge.menuListener!('edit:copy');
       await mockBridge.menuListener!('edit:paste');
+      await mockBridge.menuListener!('edit:select-all');
       await mockBridge.menuListener!('edit:undo');
       await mockBridge.menuListener!('edit:redo');
       await mockBridge.menuListener!('edit:delete');
@@ -260,10 +262,12 @@ describe('ElectronPlatformAdapter Integration Tests', () => {
 
       expect(mockBridge.performEditAction).toHaveBeenNthCalledWith(1, 'copy');
       expect(mockBridge.performEditAction).toHaveBeenNthCalledWith(2, 'paste');
-      expect(mockBridge.performEditAction).toHaveBeenNthCalledWith(3, 'undo');
-      expect(mockBridge.performEditAction).toHaveBeenNthCalledWith(4, 'redo');
+      expect(mockBridge.performEditAction).toHaveBeenNthCalledWith(3, 'selectAll');
+      expect(mockBridge.performEditAction).toHaveBeenNthCalledWith(4, 'undo');
+      expect(mockBridge.performEditAction).toHaveBeenNthCalledWith(5, 'redo');
       expect(mockApp.service!.copySelected).not.toHaveBeenCalled();
       expect(mockApp.service!.pasteAtCursor).not.toHaveBeenCalled();
+      expect(mockApp.service!.selectAllNodes).not.toHaveBeenCalled();
       expect(mockApp.service!.undo).not.toHaveBeenCalled();
       expect(mockApp.service!.redo).not.toHaveBeenCalled();
       expect(mockApp.service!.deleteSelected).not.toHaveBeenCalled();
@@ -282,10 +286,12 @@ describe('ElectronPlatformAdapter Integration Tests', () => {
     // With no modal open and no focused form field, 3D scene commands run normally
     await mockBridge.menuListener!('edit:copy');
     await mockBridge.menuListener!('edit:paste');
+    await mockBridge.menuListener!('edit:select-all');
     await mockBridge.menuListener!('edit:undo');
     await mockBridge.menuListener!('edit:redo');
     expect(mockApp.service!.copySelected).toHaveBeenCalledTimes(1);
     expect(mockApp.service!.pasteAtCursor).toHaveBeenCalledTimes(1);
+    expect(mockApp.service!.selectAllNodes).toHaveBeenCalledTimes(1);
     expect(mockApp.service!.undo).toHaveBeenCalledTimes(1);
     expect(mockApp.service!.redo).toHaveBeenCalledTimes(1);
   });

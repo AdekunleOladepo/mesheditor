@@ -1,4 +1,4 @@
-import type { Mesh } from '@babylonjs/core';
+import type { Mesh, TransformNode } from '@babylonjs/core';
 import type { MeshEditorPlatformAdapter } from '../adapters';
 import type { MeshEditorService } from '../MeshEditorService';
 import type { MenuItemDefinition, PluginManager } from '../plugin';
@@ -79,6 +79,7 @@ export interface MeshEditorAppHost {
 
   // Cross-panel UI refresh hooks
   updateOutliner(): void;
+  startRenamingOutlinerNode(node: TransformNode): boolean;
   updateSceneGUI(): void;
   updateMeshGUI(): void;
   updateMaterialGUI(): void;

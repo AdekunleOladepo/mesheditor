@@ -10,6 +10,7 @@ import { ModelCompressor } from '../compression/ModelCompressor';
 
 export class ExportAndScreenshotService {
   public selectedScreenshotMode: ScreenshotMode = 'current';
+  private exportFilenameTouchedByUser: boolean = false;
 
   constructor(private readonly app: MeshEditorAppHost) {}
 
@@ -55,7 +56,16 @@ export class ExportAndScreenshotService {
 
     selectedOnlyCheckbox?.addEventListener('change', () => {
       this.app.service.exportParams.selectedOnly = selectedOnlyCheckbox.checked;
+      if (!this.exportFilenameTouchedByUser && filenameInput) {
+        filenameInput.value = selectedOnlyCheckbox.checked
+          ? this.app.service.getSuggestedExportFilename(true)
+          : this.app.service.getSceneName();
+      }
       this.updateExportScopeDetails();
+    });
+
+    filenameInput?.addEventListener('input', () => {
+      this.exportFilenameTouchedByUser = true;
     });
 
     presetSelect?.addEventListener('change', () => {
@@ -175,9 +185,15 @@ export class ExportAndScreenshotService {
     const modal = this.app.getElement('exportModal');
     if (!modal) return;
 
+    this.exportFilenameTouchedByUser = false;
+    const selectedOnly = !!this.app.service.exportParams.selectedOnly;
     const filenameInput = this.app.getElement<HTMLInputElement>('exportFilenameInput');
     if (filenameInput) {
-      filenameInput.value = this.app.service.getSceneName();
+      const selectedGroup = this.app.service.getSelectedGroupForExport();
+      filenameInput.value =
+        selectedGroup && (selectedGroup.name || '').trim()
+          ? this.app.service.sanitizeSceneName(selectedGroup.name)
+          : this.app.service.getSuggestedExportFilename(selectedOnly);
     }
 
     const currentFormat = (this.app.service.exportParams.format || 'glb').toLowerCase();
@@ -256,13 +272,31 @@ export class ExportAndScreenshotService {
     const details = this.app.getElement('exportSelectionDetails');
     if (!details) return;
 
-    const selectedCount = this.app.service.selectedNodes.length;
-    const totalMeshes = this.app.service.importedMeshes.length;
+    const selectedCount = this.app.service.selectedNodes.filter((n) => n && !n.isDisposed()).length;
+    const totalMeshes = this.app.service.importedMeshes.filter((m) => !m.isDisposed()).length;
 
     if (selectedOnlyCheckbox?.checked) {
-      if (selectedCount > 0) {
-        details.textContent = `${selectedCount} selected mesh${selectedCount === 1 ? '' : 'es'} will be exported.`;
-        details.className = 'export-selection-details';
+      const selectedGroup = this.app.service.getSelectedGroupForExport();
+      const exportableSelectedMeshes = this.app.service.importedMeshes.filter((m) =>
+        this.app.service.shouldExportNode(m, true)
+      ).length;
+
+      if (selectedGroup) {
+        if (exportableSelectedMeshes > 0) {
+          details.textContent = `Group "${selectedGroup.name}" (${exportableSelectedMeshes} mesh${exportableSelectedMeshes === 1 ? '' : 'es'}) will be exported.`;
+          details.className = 'export-selection-details';
+        } else {
+          details.textContent = `Warning: Group "${selectedGroup.name}" contains no exportable meshes.`;
+          details.className = 'export-selection-details warning';
+        }
+      } else if (selectedCount > 0) {
+        if (exportableSelectedMeshes > 0) {
+          details.textContent = `${exportableSelectedMeshes} selected mesh${exportableSelectedMeshes === 1 ? '' : 'es'} will be exported.`;
+          details.className = 'export-selection-details';
+        } else {
+          details.textContent = 'Warning: Selected objects contain no exportable meshes.';
+          details.className = 'export-selection-details warning';
+        }
       } else {
         details.textContent = 'Warning: No meshes are currently selected.';
         details.className = 'export-selection-details warning';
@@ -274,18 +308,18 @@ export class ExportAndScreenshotService {
   }
 
   private async confirmExport(): Promise<void> {
+    const selectedOnlyCheckbox = this.app.getElement<HTMLInputElement>('exportSelectedOnlyCheckbox');
+    const selectedOnly = !!selectedOnlyCheckbox?.checked;
+
     const filenameInput = this.app.getElement<HTMLInputElement>('exportFilenameInput');
     const rawFilename = (filenameInput?.value || '').trim();
     const filename = this.app.service.sanitizeSceneName(
-      rawFilename || this.app.service.getSceneName()
+      rawFilename || this.app.service.getSuggestedExportFilename(selectedOnly)
     );
 
     const modal = this.app.getElement('exportModal');
     const activeCard = modal?.querySelector<HTMLElement>('.export-format-option.active');
     const format = (activeCard?.getAttribute('data-format') || this.app.service.exportParams.format || 'glb') as ExportOptions['format'];
-
-    const selectedOnlyCheckbox = this.app.getElement<HTMLInputElement>('exportSelectedOnlyCheckbox');
-    const selectedOnly = !!selectedOnlyCheckbox?.checked;
 
     if (selectedOnly && this.app.service.selectedNodes.length === 0) {
       this.app.showToast('Please select at least one mesh or uncheck "Export selected objects only".', 'warning');
@@ -325,7 +359,9 @@ export class ExportAndScreenshotService {
           }
         : undefined;
 
-    this.app.service.setSceneName(filename, { markCustom: true, syncCurrentFilename: false });
+    if (!selectedOnly) {
+      this.app.service.setSceneName(filename, { markCustom: true, syncCurrentFilename: false });
+    }
     this.app.service.exportParams.format = format;
     this.app.service.exportParams.selectedOnly = selectedOnly;
     this.app.service.exportParams.compression = compression;
