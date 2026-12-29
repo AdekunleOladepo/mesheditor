@@ -23,6 +23,7 @@ import {
 } from './painting/TexturePaintUI';
 import { TooltipManager } from './utils/TooltipManager';
 import { renderEditorIcons } from './utils/editorIcons';
+import { applyPlatformShortcutsToDOM } from './utils/platformShortcuts';
 import {
   AIAgentUIService,
   DARK_THEME_DEFAULTS,
@@ -515,13 +516,13 @@ export class MeshEditorApp {
         this.updateViewportShadingMenuState();
         options.events?.onViewportShadingModeChanged?.(mode);
       },
-      onExportModel: async (blob, filename, format) => {
+      onExportModel: async (blob, filename, format, saveIntent) => {
         let handled = false;
         if (this.adapter.saveExportedModel) {
-          handled = await this.adapter.saveExportedModel(blob, filename, format, this);
+          handled = await this.adapter.saveExportedModel(blob, filename, format, this, saveIntent);
         }
         if (options.events?.onExportModel) {
-          const eventHandled = await options.events.onExportModel(blob, filename, format);
+          const eventHandled = await options.events.onExportModel(blob, filename, format, saveIntent);
           handled = handled || eventHandled;
         }
         return handled;
@@ -555,6 +556,9 @@ export class MeshEditorApp {
     } catch (err) {
       console.warn('[MeshEditor] Failed to initialize platform adapter:', err);
     }
+
+    // Adapt shortcut badges, tooltips, and placeholders for macOS vs Windows/Linux
+    applyPlatformShortcutsToDOM(this.rootContainer);
 
     // Initialize File -> Open Recent submenu after adapter is ready
     this.recentFiles.onEntriesChanged(() => {
@@ -878,6 +882,10 @@ export class MeshEditorApp {
     this.getElement('btnSaveBabylonScene')?.addEventListener('click', () => {
       this.closeAllDropdowns();
       void this.saveBabylonScene();
+    });
+    this.getElement('btnSaveBabylonSceneAs')?.addEventListener('click', () => {
+      this.closeAllDropdowns();
+      void this.saveBabylonSceneAs();
     });
     this.getElement('btnExportMenu')?.addEventListener('click', () => {
       this.closeAllDropdowns();
@@ -1829,9 +1837,17 @@ export class MeshEditorApp {
 
   /**
    * Saves the full Babylon.js scene and embedded MeshEditor project state as a .babylon file.
+   * In Electron, overwrites the current .babylon file if already saved; otherwise prompts Save Scene As.
    */
   public async saveBabylonScene(): Promise<void> {
     await this.exportAndScreenshot.saveBabylonScene();
+  }
+
+  /**
+   * Always prompts to save the full Babylon.js scene to a new .babylon file and updates the scene name.
+   */
+  public async saveBabylonSceneAs(): Promise<void> {
+    await this.exportAndScreenshot.saveBabylonSceneAs();
   }
 
   private hasSceneWorkToDiscard(): boolean {
@@ -1991,11 +2007,15 @@ export class MeshEditorApp {
 
     inputEl.addEventListener('keydown', (e: KeyboardEvent) => {
       const key = e.key.toLowerCase();
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && key === 's') {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && key === 's') {
         e.preventDefault();
         e.stopPropagation();
         exitEditMode(true);
-        void this.saveBabylonScene();
+        if (e.shiftKey) {
+          void this.saveBabylonSceneAs();
+        } else {
+          void this.saveBabylonScene();
+        }
         return;
       }
       if (e.key === 'Enter') {

@@ -1,11 +1,25 @@
 import type { MeshEditorApp } from '../MeshEditorApp';
-import type { ExportOptions } from '../types';
+import type { ExportOptions, ExportSaveIntent } from '../types';
 import { ElectronBridgeAPI, MeshEditorPlatformAdapter, NativeFilePayload, RecentFileEntry } from './PlatformAdapter';
+
+const PRIMARY_MODEL_EXTENSIONS = new Set([
+  '.babylon',
+  '.glb',
+  '.gltf',
+  '.obj',
+  '.stl',
+  '.ply',
+  '.fbx',
+  '.dae',
+  '.splat',
+  '.spz',
+  '.sog',
+]);
 
 /**
  * Desktop Platform Adapter for Electron (macOS, Windows, Linux).
- * Integrates native OS file open/save dialogs, native application menu bar commands,
- * macOS Quick Look (Vorschau), proxy icons, file associations, and window styling.
+ * Integrates native OS file open/save dialogs, direct .babylon overwrite saves,
+ * native application menu bar commands, macOS Quick Look, proxy icons, file associations, and window styling.
  */
 export class ElectronPlatformAdapter implements MeshEditorPlatformAdapter {
   public readonly id = 'electron';
@@ -16,6 +30,7 @@ export class ElectronPlatformAdapter implements MeshEditorPlatformAdapter {
   private unsubscribeOpenFile?: () => void;
   private unsubscribeKeyDown?: () => void;
   private currentFilePath?: string;
+  private currentSceneFilePath?: string;
 
   constructor(bridge?: ElectronBridgeAPI) {
     this.bridge = bridge || (typeof window !== 'undefined' ? window.meshEditorElectron : undefined);
@@ -35,17 +50,6 @@ export class ElectronPlatformAdapter implements MeshEditorPlatformAdapter {
         document.body.classList.add('is-electron-mac');
       }
     }
-
-    // Register native "Save As..." in the File menu
-    app.registerFileMenuItem({
-      id: 'menuFileNativeSaveAs',
-      label: 'Save Model As...',
-      icon: 'save',
-      shortcut: this.bridge.platform === 'darwin' ? '⌘S' : 'Ctrl+S',
-      onClick: () => {
-        app.openExportDialog();
-      },
-    });
 
     // Register native macOS Quick Look Preview in the File menu
     if (this.bridge.platform === 'darwin') {
@@ -179,6 +183,11 @@ export class ElectronPlatformAdapter implements MeshEditorPlatformAdapter {
           await app.triggerImportModel();
           break;
         case 'file:save':
+          await app.saveBabylonScene();
+          break;
+        case 'file:save-as':
+          await app.saveBabylonSceneAs();
+          break;
         case 'file:export':
           app.openExportDialog();
           break;
@@ -275,11 +284,7 @@ export class ElectronPlatformAdapter implements MeshEditorPlatformAdapter {
     if (this.bridge.onFileOpenFromOS) {
       this.unsubscribeOpenFile = this.bridge.onFileOpenFromOS(async (payloads) => {
         if (payloads && payloads.length > 0) {
-          if (payloads[0].path) {
-            this.currentFilePath = payloads[0].path;
-            this.bridge?.setRepresentedFilename?.(payloads[0].path);
-            this.bridge?.setDocumentEdited?.(false);
-          }
+          this.trackOpenedPayloads(payloads);
           const files = this.payloadsToFiles(payloads);
           await app.service.loadFiles(files);
         }
@@ -288,6 +293,38 @@ export class ElectronPlatformAdapter implements MeshEditorPlatformAdapter {
 
     // Signal main process that renderer is ready to receive any queued launch files
     this.bridge.notifyReady?.();
+  }
+
+  private getFileExtension(filePath: string): string {
+    const base = filePath.replace(/\\/g, '/').split('/').pop() || '';
+    const dotIdx = base.lastIndexOf('.');
+    return dotIdx >= 0 ? base.slice(dotIdx).toLowerCase() : '';
+  }
+
+  private extractBasenameWithoutExt(filePath: string): string {
+    const base = filePath.replace(/\\/g, '/').split('/').pop() || '';
+    return base.replace(/\.[^/.]+$/, '');
+  }
+
+  private buildDefaultSavePath(filenameWithExt: string): string {
+    const referencePath = this.currentSceneFilePath || this.currentFilePath;
+    if (!referencePath) return filenameWithExt;
+    const sep = referencePath.includes('\\') && !referencePath.includes('/') ? '\\' : '/';
+    const lastSepIdx = Math.max(referencePath.lastIndexOf('/'), referencePath.lastIndexOf('\\'));
+    if (lastSepIdx < 0) return filenameWithExt;
+    const dir = referencePath.slice(0, lastSepIdx);
+    return dir ? `${dir}${sep}${filenameWithExt}` : filenameWithExt;
+  }
+
+  private trackOpenedPayloads(payloads: NativeFilePayload[]): void {
+    const primary =
+      payloads.find((p) => p.path && PRIMARY_MODEL_EXTENSIONS.has(this.getFileExtension(p.path))) || payloads[0];
+    if (primary?.path) {
+      this.currentFilePath = primary.path;
+      this.currentSceneFilePath = this.getFileExtension(primary.path) === '.babylon' ? primary.path : undefined;
+      this.bridge?.setRepresentedFilename?.(primary.path);
+      this.bridge?.setDocumentEdited?.(false);
+    }
   }
 
   private payloadsToFiles(payloads: NativeFilePayload[]): File[] {
@@ -332,11 +369,7 @@ export class ElectronPlatformAdapter implements MeshEditorPlatformAdapter {
     });
     if (!payloads) return true; // User cancelled native dialog
     if (payloads.length > 0) {
-      if (payloads[0].path) {
-        this.currentFilePath = payloads[0].path;
-        this.bridge.setRepresentedFilename?.(payloads[0].path);
-        this.bridge.setDocumentEdited?.(false);
-      }
+      this.trackOpenedPayloads(payloads);
       const files = this.payloadsToFiles(payloads);
       await app.service.loadFiles(files);
     }
@@ -430,11 +463,7 @@ export class ElectronPlatformAdapter implements MeshEditorPlatformAdapter {
       app.showToast(`Recent file not found: ${entry.name}`, 'warning');
       return true;
     }
-    if (res.payloads[0]?.path) {
-      this.currentFilePath = res.payloads[0].path;
-      this.bridge.setRepresentedFilename?.(res.payloads[0].path);
-      this.bridge.setDocumentEdited?.(false);
-    }
+    this.trackOpenedPayloads(res.payloads);
     const files = this.payloadsToFiles(res.payloads);
     await app.service.loadFiles(files);
     return true;
@@ -464,26 +493,83 @@ export class ElectronPlatformAdapter implements MeshEditorPlatformAdapter {
     blob: Blob,
     filename: string,
     format: ExportOptions['format'],
-    app: MeshEditorApp
+    app: MeshEditorApp,
+    saveIntent: ExportSaveIntent = 'export'
   ): Promise<boolean> {
     if (!this.bridge) return false;
 
     const ext = `.${format.toLowerCase()}`;
     const fullFilename = filename.toLowerCase().endsWith(ext) ? filename : `${filename}${ext}`;
     const buffer = await blob.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
 
+    // Direct overwrite for Save Scene when a .babylon file path is already known
+    if (saveIntent === 'save' && format === 'babylon' && this.currentSceneFilePath && this.bridge.writeFile) {
+      const writeRes = await this.bridge.writeFile({
+        filePath: this.currentSceneFilePath,
+        data: bytes,
+      });
+
+      if (writeRes?.saved) {
+        const savedPath = writeRes.filePath || this.currentSceneFilePath;
+        this.currentSceneFilePath = savedPath;
+        this.currentFilePath = savedPath;
+        app.service.markDocumentClean?.();
+        this.bridge.setRepresentedFilename?.(savedPath);
+        this.bridge.setDocumentEdited?.(false);
+        app.showToast(`Saved scene to ${savedPath}`, 'success');
+        return true;
+      }
+
+      if (writeRes?.missingDirectory) {
+        // Parent folder was removed/moved — fall through to Save Scene As dialog
+        this.currentSceneFilePath = undefined;
+      } else {
+        app.showToast(`Failed to save scene: ${writeRes?.error || 'Unknown error'}`, 'error');
+        app.setStatus('Save error');
+        return true;
+      }
+    }
+
+    // Scene Save As (or Save fallback when no .babylon file path exists yet)
+    if (saveIntent === 'save' || saveIntent === 'save-as') {
+      const res = await this.bridge.saveFileDialog({
+        title: 'Save Scene As',
+        defaultPath: this.buildDefaultSavePath(fullFilename),
+        data: bytes,
+        format,
+      });
+
+      if (res.saved && res.filePath) {
+        const savedBaseName = this.extractBasenameWithoutExt(res.filePath);
+        if (this.getFileExtension(res.filePath) === '.babylon') {
+          this.currentSceneFilePath = res.filePath;
+        }
+        this.currentFilePath = res.filePath;
+        if (savedBaseName && typeof app.service.setSceneName === 'function') {
+          app.service.setSceneName(savedBaseName, { markCustom: true });
+        }
+        app.service.markDocumentClean?.();
+        this.bridge.setRepresentedFilename?.(res.filePath);
+        this.bridge.setWindowTitle?.(`${savedBaseName || app.service.getSceneName?.() || 'Mesh Editor'} — Mesh Editor`);
+        this.bridge.setDocumentEdited?.(false);
+        app.showToast(`Saved scene to ${res.filePath}`, 'success');
+      } else {
+        app.setStatus('Save cancelled');
+      }
+      return true;
+    }
+
+    // Model Export — never mutates scene name, current .babylon path, represented filename, or dirty state
     const res = await this.bridge.saveFileDialog({
       title: `Export 3D Model (${format.toUpperCase()})`,
       defaultPath: fullFilename,
-      data: new Uint8Array(buffer),
+      data: bytes,
       format,
     });
 
     if (res.saved && res.filePath) {
-      this.currentFilePath = res.filePath;
-      this.bridge.setRepresentedFilename?.(res.filePath);
-      this.bridge.setDocumentEdited?.(false);
-      app.showToast(`Saved to ${res.filePath}`, 'success');
+      app.showToast(`Exported to ${res.filePath}`, 'success');
     } else {
       app.setStatus('Export cancelled');
     }
@@ -553,6 +639,7 @@ export class ElectronPlatformAdapter implements MeshEditorPlatformAdapter {
 
   public onNewScene(_app: MeshEditorApp): void {
     this.currentFilePath = undefined;
+    this.currentSceneFilePath = undefined;
     this.bridge?.setRepresentedFilename?.('');
     this.bridge?.setWindowTitle?.('Mesh Editor');
     this.bridge?.setDocumentEdited?.(false);

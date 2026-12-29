@@ -73,10 +73,13 @@ export interface ExportTextureOptimizationOptions {
   maxResolution?: number;
 }
 
+export type ExportSaveIntent = 'save' | 'save-as' | 'export';
+
 export interface ExportOptions {
   format: 'glb' | 'gltf' | 'obj' | 'stl' | 'babylon' | 'splat' | 'ply';
   filename: string;
   selectedOnly?: boolean;
+  saveIntent?: ExportSaveIntent;
   compression?: ExportCompressionOptions;
   textureOptimization?: ExportTextureOptimizationOptions;
 }
@@ -109,7 +112,12 @@ export interface MeshEditorServiceEvents {
   onAnimProgress?: (currentFrame: number) => void;
   onViewportRotationChanged?: (active: boolean) => void;
   onViewportShadingModeChanged?: (mode: ViewportShadingMode) => void;
-  onExportModel?: (blob: Blob, filename: string, format: ExportOptions['format']) => Promise<boolean> | boolean;
+  onExportModel?: (
+    blob: Blob,
+    filename: string,
+    format: ExportOptions['format'],
+    saveIntent?: ExportSaveIntent
+  ) => Promise<boolean> | boolean;
 }
 
 export type Neural3DBackendId = 'trellis' | 'hunyuan3d' | 'hi3d';

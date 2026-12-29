@@ -11432,6 +11432,7 @@ export class MeshEditorService {
 
   public async exportCurrentModel(options?: Partial<ExportOptions>): Promise<void> {
     const selectedOnly = options?.selectedOnly ?? this.exportParams.selectedOnly ?? false;
+    const saveIntent = options?.saveIntent ?? 'export';
     const defaultFilename = selectedOnly
       ? this.getSuggestedExportFilename(true)
       : this.exportParams.filename || this.sceneName;
@@ -11439,12 +11440,17 @@ export class MeshEditorService {
       format: (options?.format || this.exportParams.format || 'glb') as ExportOptions['format'],
       filename: this.sanitizeSceneName(options?.filename || defaultFilename),
       selectedOnly,
+      saveIntent,
       compression: options?.compression ?? this.exportParams.compression,
       textureOptimization: options?.textureOptimization ?? this.exportParams.textureOptimization,
     };
 
     const format = opts.format.toLowerCase() as ExportOptions['format'];
-    this.events.onStatusChanged?.(`Exporting as ${format.toUpperCase()}...`, true);
+    const isSceneSave = saveIntent === 'save' || saveIntent === 'save-as';
+    this.events.onStatusChanged?.(
+      isSceneSave ? 'Saving scene...' : `Exporting as ${format.toUpperCase()}...`,
+      true
+    );
 
     // Temporarily suspend the multi-selection proxy node so selected meshes are restored
     // to their real parents & world transforms (prevents Babylon's inherited `doNotSerialize`
@@ -11837,24 +11843,26 @@ export class MeshEditorService {
 
       let handledByAdapter = false;
       if (exportedBlob && this.events.onExportModel) {
-        handledByAdapter = !!(await this.events.onExportModel(exportedBlob, opts.filename, format));
+        handledByAdapter = !!(await this.events.onExportModel(exportedBlob, opts.filename, format, saveIntent));
       }
 
       if (!handledByAdapter && downloadFallback) {
         downloadFallback();
-        if (format === 'babylon' && !opts.selectedOnly) {
+        if (isSceneSave && !opts.selectedOnly) {
           this.markDocumentClean();
         }
         const sizeNote =
           exportedBlob && (preExportSurfaceSnapshots.length > 0 || preExportTextureReplacements.length > 0 || useDracoCompression)
             ? ` (${exportedBlob.size < 1024 * 1024 ? `${(exportedBlob.size / 1024).toFixed(1)} KB` : `${(exportedBlob.size / (1024 * 1024)).toFixed(2)} MB`})`
             : '';
-        this.events.onToast?.(`Model successfully exported as ${format.toUpperCase()}${sizeNote}!`, 'success');
-        this.events.onStatusChanged?.('Export complete');
-      } else if (handledByAdapter) {
-        if (format === 'babylon' && !opts.selectedOnly) {
-          this.markDocumentClean();
+        if (isSceneSave) {
+          this.events.onToast?.(`Scene saved as "${opts.filename}.${format}"!`, 'success');
+          this.events.onStatusChanged?.('Scene saved');
+        } else {
+          this.events.onToast?.(`Model successfully exported as ${format.toUpperCase()}${sizeNote}!`, 'success');
+          this.events.onStatusChanged?.('Export complete');
         }
+      } else if (handledByAdapter) {
         this.events.onStatusChanged?.('Ready');
       }
     } catch (err: any) {

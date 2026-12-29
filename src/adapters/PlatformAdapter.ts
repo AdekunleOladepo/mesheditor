@@ -1,5 +1,5 @@
 import type { MeshEditorApp } from '../MeshEditorApp';
-import type { ExportOptions } from '../types';
+import type { ExportOptions, ExportSaveIntent } from '../types';
 
 export interface NativeFilePayload {
   name: string;
@@ -31,7 +31,12 @@ export interface ElectronBridgeAPI {
     defaultPath?: string;
     data: Uint8Array | ArrayBuffer;
     format?: string;
+    addToRecent?: boolean;
   }): Promise<{ saved: boolean; filePath?: string }>;
+  writeFile?(options: {
+    filePath: string;
+    data: Uint8Array | ArrayBuffer;
+  }): Promise<{ saved: boolean; filePath?: string; error?: string; missingDirectory?: boolean }>;
   getRecentFiles?(): Promise<Array<{ path: string; name: string; timestamp: number }>>;
   openRecentFile?(filePath: string): Promise<{ ok: boolean; missing?: boolean; payloads?: NativeFilePayload[] }>;
   clearRecentFiles?(): Promise<{ ok: boolean }>;
@@ -114,7 +119,8 @@ export interface MeshEditorPlatformAdapter {
     blob: Blob,
     filename: string,
     format: ExportOptions['format'],
-    app: MeshEditorApp
+    app: MeshEditorApp,
+    saveIntent?: ExportSaveIntent
   ): Promise<boolean>;
 
   /**

@@ -1,5 +1,5 @@
 import type { MeshEditorApp } from '../MeshEditorApp';
-import type { ExportOptions } from '../types';
+import type { ExportOptions, ExportSaveIntent } from '../types';
 import { MeshEditorPlatformAdapter } from './PlatformAdapter';
 
 export interface HostAppAdapterOptions {
@@ -113,10 +113,14 @@ export class HostAppAdapter implements MeshEditorPlatformAdapter {
     blob: Blob,
     filename: string,
     format: ExportOptions['format'],
-    _app: MeshEditorApp
+    app: MeshEditorApp,
+    saveIntent: ExportSaveIntent = 'export'
   ): Promise<boolean> {
     if (this.options.onModelExported) {
       await this.options.onModelExported(blob, filename, format);
+    }
+    if (this.options.suppressBrowserDownload && (saveIntent === 'save' || saveIntent === 'save-as')) {
+      app.service.markDocumentClean();
     }
     return !!this.options.suppressBrowserDownload;
   }

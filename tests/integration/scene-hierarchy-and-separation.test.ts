@@ -447,6 +447,7 @@ describe('Scene Hierarchy Tree, Selection-Aware Operations & Loose Parts Separat
         filename: 'Treasure_Chest',
         format: 'glb',
         selectedOnly: true,
+        saveIntent: 'export',
       });
       expect(service.getSceneName()).toBe('village_scene');
     });

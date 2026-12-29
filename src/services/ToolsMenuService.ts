@@ -1,5 +1,6 @@
 import type { MenuItemDefinition, ToolbarButtonDefinition } from '../plugin';
 import { TOOL_CATEGORIES, ToolCategoryDefinition, ToolInterface } from '../tools';
+import { formatPlatformShortcut } from '../utils/platformShortcuts';
 import type { MeshEditorAppHost } from './MeshEditorAppHost';
 
 export class ToolsMenuService {
@@ -49,7 +50,7 @@ export class ToolsMenuService {
     btn.id = item.id;
 
     const iconHtml = item.icon ? `<span class="btn-icon"><i class="app-icon" data-lucide="${item.icon}"></i></span>` : '';
-    const shortcutHtml = item.shortcut ? `<span class="shortcut-tag">${item.shortcut}</span>` : '';
+    const shortcutHtml = item.shortcut ? `<span class="shortcut-tag">${formatPlatformShortcut(item.shortcut)}</span>` : '';
 
     btn.innerHTML = `
       ${iconHtml}
@@ -79,7 +80,7 @@ export class ToolsMenuService {
     btn.id = item.id;
 
     const iconHtml = item.icon ? `<span class="btn-icon"><i class="app-icon" data-lucide="${item.icon}"></i></span>` : '';
-    const shortcutHtml = item.shortcut ? `<span class="shortcut-tag">${item.shortcut}</span>` : '';
+    const shortcutHtml = item.shortcut ? `<span class="shortcut-tag">${formatPlatformShortcut(item.shortcut)}</span>` : '';
 
     btn.innerHTML = `
       ${iconHtml}
@@ -121,7 +122,7 @@ export class ToolsMenuService {
     btn.id = item.id;
 
     const iconHtml = item.icon ? `<span class="btn-icon"><i class="app-icon" data-lucide="${item.icon}"></i></span>` : '';
-    const shortcutHtml = item.shortcut ? `<span class="shortcut-tag">${item.shortcut}</span>` : '';
+    const shortcutHtml = item.shortcut ? `<span class="shortcut-tag">${formatPlatformShortcut(item.shortcut)}</span>` : '';
 
     btn.innerHTML = `
       ${iconHtml}
@@ -151,7 +152,7 @@ export class ToolsMenuService {
     btn.id = item.id;
 
     const iconHtml = item.icon ? `<span class="btn-icon"><i class="app-icon" data-lucide="${item.icon}"></i></span>` : '';
-    const shortcutHtml = item.shortcut ? `<span class="shortcut-tag">${item.shortcut}</span>` : '';
+    const shortcutHtml = item.shortcut ? `<span class="shortcut-tag">${formatPlatformShortcut(item.shortcut)}</span>` : '';
 
     btn.innerHTML = `
       ${iconHtml}
@@ -783,7 +784,7 @@ export class ToolsMenuService {
     }
 
     const iconHtml = item.icon ? `<span class="btn-icon"><i class="app-icon" data-lucide="${item.icon}"></i></span>` : '';
-    const shortcutHtml = item.shortcut ? `<span class="shortcut-tag">${item.shortcut}</span>` : '';
+    const shortcutHtml = item.shortcut ? `<span class="shortcut-tag">${formatPlatformShortcut(item.shortcut)}</span>` : '';
 
     btn.innerHTML = `
       ${iconHtml}

@@ -18,6 +18,7 @@ describe('ElectronPlatformAdapter Integration Tests', () => {
       platform: 'darwin',
       openFilesDialog: vi.fn(),
       saveFileDialog: vi.fn(),
+      writeFile: vi.fn(),
       setWindowTitle: vi.fn(),
       setRepresentedFilename: vi.fn(),
       setDocumentEdited: vi.fn(),
@@ -40,6 +41,8 @@ describe('ElectronPlatformAdapter Integration Tests', () => {
         registeredMenuItems.push(item);
       }),
       openExportDialog: vi.fn(),
+      saveBabylonScene: vi.fn().mockResolvedValue(undefined),
+      saveBabylonSceneAs: vi.fn().mockResolvedValue(undefined),
       triggerOpenModel: vi.fn(),
       triggerImportModel: vi.fn(),
       showToast: vi.fn(),
@@ -51,6 +54,9 @@ describe('ElectronPlatformAdapter Integration Tests', () => {
         loadFiles: vi.fn().mockResolvedValue(undefined),
         importFiles: vi.fn().mockResolvedValue(undefined),
         replaceSelectedTexture: vi.fn().mockResolvedValue(undefined),
+        setSceneName: vi.fn((name: string) => name),
+        getSceneName: vi.fn(() => 'scene'),
+        markDocumentClean: vi.fn(),
         undo: vi.fn(),
         redo: vi.fn(),
         copySelected: vi.fn(),
@@ -81,14 +87,30 @@ describe('ElectronPlatformAdapter Integration Tests', () => {
     expect(document.body.classList.contains('is-electron')).toBe(true);
     expect(document.body.classList.contains('is-electron-mac')).toBe(true);
 
-    // Verifies File menu registration
+    // Verifies Quick Look is registered on macOS and no colliding duplicate Save As item is injected
     const saveAsItem = registeredMenuItems.find((i) => i.id === 'menuFileNativeSaveAs');
     const quickLookItem = registeredMenuItems.find((i) => i.id === 'menuFileNativeQuickLook');
 
-    expect(saveAsItem).toBeDefined();
-    expect(saveAsItem.shortcut).toBe('⌘S');
+    expect(saveAsItem).toBeUndefined();
     expect(quickLookItem).toBeDefined();
     expect(quickLookItem.shortcut).toBe('Space');
+  });
+
+  it('routes native file:save, file:save-as, and file:export menu commands to distinct handlers', async () => {
+    const adapter = new ElectronPlatformAdapter(mockBridge);
+    adapter.initialize(mockApp as MeshEditorApp);
+
+    await mockBridge.menuListener!('file:save');
+    expect(mockApp.saveBabylonScene).toHaveBeenCalledTimes(1);
+    expect(mockApp.saveBabylonSceneAs).not.toHaveBeenCalled();
+    expect(mockApp.openExportDialog).not.toHaveBeenCalled();
+
+    await mockBridge.menuListener!('file:save-as');
+    expect(mockApp.saveBabylonSceneAs).toHaveBeenCalledTimes(1);
+    expect(mockApp.openExportDialog).not.toHaveBeenCalled();
+
+    await mockBridge.menuListener!('file:export');
+    expect(mockApp.openExportDialog).toHaveBeenCalledTimes(1);
   });
 
   it('triggers native macOS Quick Look for disk files and generated viewport snapshots', async () => {
@@ -158,25 +180,105 @@ describe('ElectronPlatformAdapter Integration Tests', () => {
     expect(mockApp.service!.loadFiles).toHaveBeenCalled();
   });
 
-  it('updates document edited indicator on scene modification and resets on save', async () => {
+  it('supports direct overwrite on Save, prompts on Save As with scene rename, and keeps Export isolated from scene state', async () => {
     const adapter = new ElectronPlatformAdapter(mockBridge);
     adapter.initialize(mockApp as MeshEditorApp);
 
-    // Simulate scene edit
+    // 1. Simulate scene edit
     mockApp.service!.events.onSceneModified!();
     expect(mockBridge.setDocumentEdited).toHaveBeenCalledWith(true);
 
-    // Simulate saving file
+    // 2. Export (.glb) MUST NOT change scene name, represented filename, dirty state, or current .babylon path
     mockBridge.saveFileDialog = vi.fn().mockResolvedValue({
       saved: true,
-      filePath: '/Saved/scene.glb',
+      filePath: 'C:\\Exports\\hero_export.glb',
     });
+    const exportBlob = new Blob([new Uint8Array([0, 1])]);
+    await adapter.saveExportedModel(exportBlob, 'hero_export', 'glb', mockApp as MeshEditorApp, 'export');
 
-    const blob = new Blob([new Uint8Array([0, 1])]);
-    await adapter.saveExportedModel(blob, 'scene.glb', 'glb', mockApp as MeshEditorApp);
+    expect(mockApp.service!.setSceneName).not.toHaveBeenCalled();
+    expect(mockApp.service!.markDocumentClean).not.toHaveBeenCalled();
+    expect(mockBridge.setRepresentedFilename).not.toHaveBeenCalled();
+    expect(mockBridge.setDocumentEdited).not.toHaveBeenCalledWith(false);
 
-    expect(mockBridge.setRepresentedFilename).toHaveBeenCalledWith('/Saved/scene.glb');
+    // 3. First Save on an unsaved scene falls back to Save Scene As dialog and renames scene
+    mockBridge.saveFileDialog = vi.fn().mockResolvedValue({
+      saved: true,
+      filePath: 'C:\\Projects\\castle_v1.babylon',
+    });
+    const sceneBlob = new Blob([JSON.stringify({ meshes: [] })], { type: 'application/json' });
+    await adapter.saveExportedModel(sceneBlob, 'scene', 'babylon', mockApp as MeshEditorApp, 'save');
+
+    expect(mockBridge.saveFileDialog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Save Scene As',
+        defaultPath: 'scene.babylon',
+        format: 'babylon',
+      })
+    );
+    expect(mockApp.service!.setSceneName).toHaveBeenCalledWith('castle_v1', { markCustom: true });
+    expect(mockApp.service!.markDocumentClean).toHaveBeenCalledTimes(1);
+    expect(mockBridge.setRepresentedFilename).toHaveBeenCalledWith('C:\\Projects\\castle_v1.babylon');
     expect(mockBridge.setDocumentEdited).toHaveBeenCalledWith(false);
+
+    // 4. Subsequent Save overwrites existing .babylon file directly without opening Save dialog
+    mockBridge.saveFileDialog = vi.fn();
+    mockBridge.writeFile = vi.fn().mockResolvedValue({
+      saved: true,
+      filePath: 'C:\\Projects\\castle_v1.babylon',
+    });
+    await adapter.saveExportedModel(sceneBlob, 'castle_v1', 'babylon', mockApp as MeshEditorApp, 'save');
+
+    expect(mockBridge.writeFile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filePath: 'C:\\Projects\\castle_v1.babylon',
+      })
+    );
+    expect(mockBridge.saveFileDialog).not.toHaveBeenCalled();
+    expect(mockApp.service!.markDocumentClean).toHaveBeenCalledTimes(2);
+
+    // 5. Save As always opens Save dialog (defaulting to current folder) and updates scene name
+    mockBridge.saveFileDialog = vi.fn().mockResolvedValue({
+      saved: true,
+      filePath: 'C:\\Projects\\castle_v2.babylon',
+    });
+    await adapter.saveExportedModel(sceneBlob, 'castle_v1', 'babylon', mockApp as MeshEditorApp, 'save-as');
+
+    expect(mockBridge.saveFileDialog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Save Scene As',
+        defaultPath: 'C:\\Projects\\castle_v1.babylon',
+        format: 'babylon',
+      })
+    );
+    expect(mockApp.service!.setSceneName).toHaveBeenCalledWith('castle_v2', { markCustom: true });
+    expect(mockBridge.setRepresentedFilename).toHaveBeenCalledWith('C:\\Projects\\castle_v2.babylon');
+
+    // 6. Opening a non-.babylon file (e.g. .glb) must NOT allow Save to overwrite the .glb file
+    mockBridge.openFilesDialog = vi.fn().mockResolvedValue([
+      {
+        name: 'character.glb',
+        path: 'C:\\Assets\\character.glb',
+        data: new Uint8Array([1, 2, 3]),
+        mimeType: 'model/gltf-binary',
+      },
+    ]);
+    await adapter.openModelDialog(mockApp as MeshEditorApp);
+
+    mockBridge.writeFile = vi.fn();
+    mockBridge.saveFileDialog = vi.fn().mockResolvedValue({ saved: false });
+    await adapter.saveExportedModel(sceneBlob, 'character', 'babylon', mockApp as MeshEditorApp, 'save');
+
+    expect(mockBridge.writeFile).not.toHaveBeenCalled();
+    expect(mockBridge.saveFileDialog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Save Scene As',
+        defaultPath: 'C:\\Assets\\character.babylon',
+        format: 'babylon',
+      })
+    );
+    // Cancelled Save As must NOT mark document clean
+    expect(mockApp.service!.markDocumentClean).toHaveBeenCalledTimes(3);
   });
 
   it('passes dialog kind (model vs texture) and supports Electron recent files lifecycle', async () => {

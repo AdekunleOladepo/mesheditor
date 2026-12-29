@@ -7,6 +7,7 @@ import type {
 } from '../types';
 import type { MeshEditorAppHost } from './MeshEditorAppHost';
 import { ModelCompressor } from '../compression/ModelCompressor';
+import { formatPrimaryShortcut } from '../utils/platformShortcuts';
 
 export class ExportAndScreenshotService {
   public selectedScreenshotMode: ScreenshotMode = 'current';
@@ -359,16 +360,13 @@ export class ExportAndScreenshotService {
           }
         : undefined;
 
-    if (!selectedOnly) {
-      this.app.service.setSceneName(filename, { markCustom: true, syncCurrentFilename: false });
-    }
     this.app.service.exportParams.format = format;
     this.app.service.exportParams.selectedOnly = selectedOnly;
     this.app.service.exportParams.compression = compression;
     this.app.service.exportParams.textureOptimization = textureOptimization;
 
     this.closeExportDialog();
-    const exportPayload: Partial<ExportOptions> = { filename, format, selectedOnly };
+    const exportPayload: Partial<ExportOptions> = { filename, format, selectedOnly, saveIntent: 'export' };
     if (compression) exportPayload.compression = compression;
     if (textureOptimization) exportPayload.textureOptimization = textureOptimization;
     await this.app.service.exportCurrentModel(exportPayload);
@@ -564,7 +562,7 @@ export class ExportAndScreenshotService {
       }
 
       if (messages.length > 0) {
-        this.app.showToast(`${messages.join(' • ')}. Undo with Cmd+Z.`, 'success');
+        this.app.showToast(`${messages.join(' • ')}. Undo with ${formatPrimaryShortcut('Z')}.`, 'success');
       }
       this.app.service.events.onStatusChanged?.('Ready');
     } catch (err: any) {
@@ -580,6 +578,17 @@ export class ExportAndScreenshotService {
       filename,
       format: 'babylon',
       selectedOnly: false,
+      saveIntent: 'save',
+    });
+  }
+
+  public async saveBabylonSceneAs(): Promise<void> {
+    const filename = this.app.service.getSceneName();
+    await this.app.service.exportCurrentModel({
+      filename,
+      format: 'babylon',
+      selectedOnly: false,
+      saveIntent: 'save-as',
     });
   }
 

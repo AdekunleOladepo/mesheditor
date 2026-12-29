@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { NullEngine } from '@babylonjs/core';
 import { MeshEditorApp } from '../../src/MeshEditorApp';
+import { applyPlatformShortcutsToDOM, formatPlatformShortcut } from '../../src/utils/platformShortcuts';
 
 describe('File Menu Keyboard Shortcuts & No Initial Mesh Selection', () => {
   let container: HTMLDivElement;
@@ -27,20 +28,76 @@ describe('File Menu Keyboard Shortcuts & No Initial Mesh Selection', () => {
     vi.restoreAllMocks();
   });
 
-  it('displays Cmd+O, Cmd+I, and Cmd+E shortcut badges in the File menu', () => {
-    const openShortcut = container.querySelector('#btnOpenModel .shortcut-tag');
-    const importShortcut = container.querySelector('#btnImportModel .shortcut-tag');
-    const exportShortcut = container.querySelector('#btnExportMenu .shortcut-tag');
+  it('displays platform-appropriate shortcut badges for macOS and Windows/Linux (including distinct Save vs Save As)', () => {
+    // macOS labels
+    applyPlatformShortcutsToDOM(container, true);
+    expect(container.querySelector('#btnOpenModel .shortcut-tag')?.textContent?.trim()).toBe('⌘O');
+    expect(container.querySelector('#btnImportModel .shortcut-tag')?.textContent?.trim()).toBe('⌘I');
+    expect(container.querySelector('#btnSaveBabylonScene .shortcut-tag')?.textContent?.trim()).toBe('⌘S');
+    expect(container.querySelector('#btnSaveBabylonSceneAs .shortcut-tag')?.textContent?.trim()).toBe('⇧⌘S');
+    expect(container.querySelector('#btnExportMenu .shortcut-tag')?.textContent?.trim()).toBe('⌘E');
+    expect(container.querySelector('#btnUngroup .shortcut-tag')?.textContent?.trim()).toBe('⇧⌘G');
+    expect(container.querySelector('#btnShadingWireframe .shortcut-tag')?.textContent?.trim()).toBe('⇧Z');
 
-    expect(openShortcut?.textContent?.trim()).toBe('⌘O');
-    expect(importShortcut?.textContent?.trim()).toBe('⌘I');
-    expect(exportShortcut?.textContent?.trim()).toBe('⌘E');
+    // Windows / Linux labels (no Apple Command glyphs; Save and Save As have distinct shortcuts)
+    applyPlatformShortcutsToDOM(container, false);
+    expect(container.querySelector('#btnOpenModel .shortcut-tag')?.textContent?.trim()).toBe('Ctrl+O');
+    expect(container.querySelector('#btnImportModel .shortcut-tag')?.textContent?.trim()).toBe('Ctrl+I');
+    expect(container.querySelector('#btnSaveBabylonScene .shortcut-tag')?.textContent?.trim()).toBe('Ctrl+S');
+    expect(container.querySelector('#btnSaveBabylonSceneAs .shortcut-tag')?.textContent?.trim()).toBe('Ctrl+Shift+S');
+    expect(container.querySelector('#btnExportMenu .shortcut-tag')?.textContent?.trim()).toBe('Ctrl+E');
+    expect(container.querySelector('#btnUngroup .shortcut-tag')?.textContent?.trim()).toBe('Ctrl+Shift+G');
+    expect(container.querySelector('#btnShadingWireframe .shortcut-tag')?.textContent?.trim()).toBe('Shift+Z');
+    expect(container.querySelector('#btnSaveBabylonScene')?.getAttribute('title')).toContain('Ctrl+S');
+    expect(container.querySelector('#btnSaveBabylonScene')?.getAttribute('title')).not.toContain('Cmd+S');
+    expect(formatPlatformShortcut('⌘S', false)).toBe('Ctrl+S');
+    expect(formatPlatformShortcut('⇧⌘S', false)).toBe('Ctrl+Shift+S');
   });
 
-  it('triggers Open (Cmd/Ctrl+O), Import (Cmd/Ctrl+I), and Export (Cmd/Ctrl+E) shortcuts and overrides browser defaults', () => {
+  it('triggers Open, Import, Save, Save As, and Export shortcuts and keeps Export from changing the scene name', async () => {
     const openSpy = vi.spyOn(app, 'triggerOpenModel').mockResolvedValue(undefined);
     const importSpy = vi.spyOn(app, 'triggerImportModel').mockResolvedValue(undefined);
+    const saveSpy = vi.spyOn(app, 'saveBabylonScene').mockResolvedValue(undefined);
+    const saveAsSpy = vi.spyOn(app, 'saveBabylonSceneAs').mockResolvedValue(undefined);
     const exportSpy = vi.spyOn(app, 'openExportDialog');
+
+    const cmdS = new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true, cancelable: true });
+    window.dispatchEvent(cmdS);
+    expect(cmdS.defaultPrevented).toBe(true);
+    expect(saveSpy).toHaveBeenCalledTimes(1);
+    expect(saveAsSpy).not.toHaveBeenCalled();
+
+    const ctrlShiftS = new KeyboardEvent('keydown', {
+      key: 'S',
+      ctrlKey: true,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(ctrlShiftS);
+    expect(ctrlShiftS.defaultPrevented).toBe(true);
+    expect(saveAsSpy).toHaveBeenCalledTimes(1);
+    expect(saveSpy).toHaveBeenCalledTimes(1);
+
+    // Verify exporting under a different filename does NOT rename the scene
+    app.service.setSceneName('OriginalScene', { markCustom: true });
+    const exportModelSpy = vi.spyOn(app.service, 'exportCurrentModel').mockResolvedValue(undefined);
+    app.openExportDialog();
+    const filenameInput = container.querySelector<HTMLInputElement>('#exportFilenameInput');
+    expect(filenameInput).toBeTruthy();
+    filenameInput!.value = 'exported_asset_copy';
+    container.querySelector<HTMLButtonElement>('#btnConfirmExport')?.click();
+    await Promise.resolve();
+
+    expect(exportModelSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filename: 'exported_asset_copy',
+        saveIntent: 'export',
+      })
+    );
+    expect(app.service.getSceneName()).toBe('OriginalScene');
+    exportModelSpy.mockRestore();
+    exportSpy.mockClear();
 
     const cmdO = new KeyboardEvent('keydown', { key: 'o', metaKey: true, bubbles: true, cancelable: true });
     window.dispatchEvent(cmdO);

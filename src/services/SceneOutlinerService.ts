@@ -1,6 +1,7 @@
 import { Material, Mesh, Node, TransformNode } from '@babylonjs/core';
 import type { RecentFileEntry } from '../adapters';
 import { getSplatCount, isGaussianSplatMesh } from '../splatting/GaussianSplatUtils';
+import { formatPrimaryShortcut } from '../utils/platformShortcuts';
 import type { MeshEditorAppHost } from './MeshEditorAppHost';
 
 interface EmptyLaunchAction {
@@ -936,7 +937,7 @@ export class SceneOutlinerService {
     btnOpen.type = 'button';
     btnOpen.className = 'tool-btn tool-btn-secondary tool-btn-flex outliner-empty-file-btn outliner-empty-file-action';
     btnOpen.dataset.emptyAction = 'open-file';
-    btnOpen.title = 'Open 3D model or scene from disk (Cmd/Ctrl+O)';
+    btnOpen.title = `Open 3D model or scene from disk (${formatPrimaryShortcut('O')})`;
     btnOpen.innerHTML = '<i class="app-icon" data-lucide="folder-open" aria-hidden="true"></i><span>Open...</span>';
     btnOpen.addEventListener('click', () => {
       if (this.app.isAIGenerating) return;
@@ -947,7 +948,7 @@ export class SceneOutlinerService {
     btnImport.type = 'button';
     btnImport.className = 'tool-btn tool-btn-secondary tool-btn-flex outliner-empty-file-btn outliner-empty-file-action';
     btnImport.dataset.emptyAction = 'import-file';
-    btnImport.title = 'Import 3D model into the scene (Cmd/Ctrl+I)';
+    btnImport.title = `Import 3D model into the scene (${formatPrimaryShortcut('I')})`;
     btnImport.innerHTML = '<i class="app-icon" data-lucide="folder-input" aria-hidden="true"></i><span>Import...</span>';
     btnImport.addEventListener('click', () => {
       if (this.app.isAIGenerating) return;

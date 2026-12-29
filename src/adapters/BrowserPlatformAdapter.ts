@@ -1,5 +1,5 @@
 import type { MeshEditorApp } from '../MeshEditorApp';
-import type { ExportOptions } from '../types';
+import type { ExportOptions, ExportSaveIntent } from '../types';
 import { MeshEditorPlatformAdapter } from './PlatformAdapter';
 
 /**
@@ -23,11 +23,49 @@ export class BrowserPlatformAdapter implements MeshEditorPlatformAdapter {
   }
 
   public async saveExportedModel(
-    _blob: Blob,
-    _filename: string,
-    _format: ExportOptions['format'],
-    _app: MeshEditorApp
+    blob: Blob,
+    filename: string,
+    format: ExportOptions['format'],
+    app: MeshEditorApp,
+    saveIntent: ExportSaveIntent = 'export'
   ): Promise<boolean> {
+    if (
+      saveIntent === 'save-as' &&
+      format === 'babylon' &&
+      typeof window !== 'undefined' &&
+      typeof (window as any).showSaveFilePicker === 'function'
+    ) {
+      const ext = '.babylon';
+      const suggestedName = filename.toLowerCase().endsWith(ext) ? filename : `${filename}${ext}`;
+      try {
+        const handle = await (window as any).showSaveFilePicker({
+          suggestedName,
+          types: [
+            {
+              description: 'Babylon.js Scene (.babylon)',
+              accept: { 'application/json': ['.babylon'] },
+            },
+          ],
+        });
+        const writable = await handle.createWritable();
+        await writable.write(blob);
+        await writable.close();
+
+        const chosenName = String(handle.name || suggestedName).replace(/\.[^/.]+$/, '');
+        if (chosenName) {
+          app.service.setSceneName(chosenName, { markCustom: true });
+        }
+        app.service.markDocumentClean();
+        app.showToast(`Saved scene as "${handle.name || suggestedName}"`, 'success');
+        return true;
+      } catch (err: any) {
+        if (err?.name === 'AbortError') {
+          app.setStatus('Save cancelled');
+          return true;
+        }
+        // Fall back to standard browser download if File System Access API is blocked/unavailable
+      }
+    }
     return false; // Use standard browser download
   }
 

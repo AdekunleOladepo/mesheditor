@@ -1496,7 +1496,7 @@ export const HELP_ASSISTANT_TOPICS: HelpTopicDefinition[] = [
               <td>Undo last action</td>
             </tr>
             <tr>
-              <td><span class="shortcut-tag">Cmd+Shift+Z / Cmd+Y</span></td>
+              <td><span class="shortcut-tag">Cmd+Shift+Z / Ctrl+Y</span></td>
               <td>Redo action</td>
             </tr>
             <tr>
@@ -1509,7 +1509,7 @@ export const HELP_ASSISTANT_TOPICS: HelpTopicDefinition[] = [
             </tr>
             <tr>
               <td><span class="shortcut-tag">Cmd+G / Ctrl+G</span></td>
-              <td>Group selected meshes (Shift+Cmd+G to ungroup)</td>
+              <td>Group selected meshes (<span class="shortcut-tag">Shift+Cmd+G / Ctrl+Shift+G</span> to ungroup)</td>
             </tr>
             <tr>
               <td><span class="shortcut-tag">Cmd+C / Ctrl+C</span></td>

@@ -393,7 +393,7 @@ export class InputAndFileService {
           this.app.closeExportDialog();
           this.app.closeScreenshotDialog();
           this.app.closeAboutModal();
-        } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && (key === 's' || key === 'o' || key === 'i')) {
+        } else if ((e.metaKey || e.ctrlKey) && !e.altKey && (key === 's' || (!e.shiftKey && (key === 'o' || key === 'i')))) {
           e.preventDefault();
         } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && key === 'e') {
           e.preventDefault();
@@ -452,9 +452,13 @@ export class InputAndFileService {
       } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && key === 'i') {
         e.preventDefault();
         void this.app.triggerImportModel();
-      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && key === 's') {
+      } else if ((e.metaKey || e.ctrlKey) && !e.altKey && key === 's') {
         e.preventDefault();
-        void this.app.saveBabylonScene();
+        if (e.shiftKey) {
+          void this.app.saveBabylonSceneAs();
+        } else {
+          void this.app.saveBabylonScene();
+        }
       } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && key === 'e') {
         e.preventDefault();
         this.app.openExportDialog();

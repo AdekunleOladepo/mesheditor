@@ -5469,6 +5469,8 @@ hr.dropdown-divider {
 
 .dropdown-item .shortcut-tag {
   margin-left: auto;
+  flex-shrink: 0;
+  white-space: nowrap;
   font-size: 9px;
   font-family: monospace;
   opacity: 0.75;

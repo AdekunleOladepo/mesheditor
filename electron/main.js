@@ -697,9 +697,14 @@ function createApplicationMenu() {
         },
         { type: 'separator' },
         {
-          label: 'Save / Export Model...',
+          label: 'Save Scene',
           accelerator: 'CmdOrCtrl+S',
           click: () => sendMenuCommand('file:save'),
+        },
+        {
+          label: 'Save Scene As...',
+          accelerator: 'CmdOrCtrl+Shift+S',
+          click: () => sendMenuCommand('file:save-as'),
         },
         {
           label: 'Export 3D Model...',
@@ -1113,6 +1118,32 @@ ipcMain.handle('recent:clear', () => {
   return { ok: true };
 });
 
+ipcMain.handle('file:writeDirect', async (event, options = {}) => {
+  const targetWin = getTargetWindow(event);
+  if (!targetWin || !options || !options.filePath || !options.data) {
+    return { saved: false, error: 'Missing file path or data' };
+  }
+
+  const resolvedPath = path.resolve(String(options.filePath));
+  const ext = path.extname(resolvedPath).toLowerCase();
+  if (ext !== '.babylon') {
+    return { saved: false, error: 'Direct overwrite is only supported for .babylon scene files' };
+  }
+
+  try {
+    const parentDir = path.dirname(resolvedPath);
+    if (!fs.existsSync(parentDir) || !fs.statSync(parentDir).isDirectory()) {
+      return { saved: false, missingDirectory: true, error: 'Target folder no longer exists' };
+    }
+    fs.writeFileSync(resolvedPath, Buffer.from(options.data));
+    rememberDirectoryForFile(resolvedPath, 'model');
+    addRecentFile(resolvedPath);
+    return { saved: true, filePath: resolvedPath };
+  } catch (err) {
+    return { saved: false, error: err?.message || String(err) };
+  }
+});
+
 ipcMain.handle('dialog:saveFile', async (event, options = {}) => {
   const targetWin = getTargetWindow(event);
   if (!targetWin || !options.data) return { saved: false };
@@ -1120,10 +1151,17 @@ ipcMain.handle('dialog:saveFile', async (event, options = {}) => {
   const format = (options.format || 'glb').toLowerCase();
   const rawDefaultPath = options.defaultPath || `model_edited.${format}`;
   const lastDir = getDefaultDirectory('model');
-  const defaultPath =
-    path.isAbsolute(rawDefaultPath) || !lastDir
+  let defaultPath;
+  if (path.isAbsolute(rawDefaultPath)) {
+    const parentDir = getExistingDirectory(path.dirname(rawDefaultPath));
+    defaultPath = parentDir
       ? rawDefaultPath
-      : path.join(lastDir, path.basename(rawDefaultPath));
+      : lastDir
+        ? path.join(lastDir, path.basename(rawDefaultPath))
+        : path.basename(rawDefaultPath);
+  } else {
+    defaultPath = lastDir ? path.join(lastDir, path.basename(rawDefaultPath)) : rawDefaultPath;
+  }
 
   const filterMap = {
     glb: { name: 'Binary glTF (.glb)', extensions: ['glb'] },
@@ -1149,7 +1187,9 @@ ipcMain.handle('dialog:saveFile', async (event, options = {}) => {
 
   fs.writeFileSync(result.filePath, Buffer.from(options.data));
   rememberDirectoryForFile(result.filePath, 'model');
-  addRecentFile(result.filePath);
+  if (options.addToRecent !== false) {
+    addRecentFile(result.filePath);
+  }
 
   return { saved: true, filePath: result.filePath };
 });

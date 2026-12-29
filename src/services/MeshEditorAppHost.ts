@@ -128,7 +128,8 @@ export interface MeshEditorAppHost {
   closeAIUsageDashboardModal(): void;
   openOptimizeActionDialog(): void;
   closeOptimizeActionDialog(): void;
-  saveBabylonScene(): void;
+  saveBabylonScene(): void | Promise<void>;
+  saveBabylonSceneAs(): void | Promise<void>;
   openScreenshotDialog(): void;
   closeScreenshotDialog(): void;
   setScreenshotMode(mode: ScreenshotMode): void;

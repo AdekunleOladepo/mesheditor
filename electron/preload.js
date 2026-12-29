@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('meshEditorElectron', {
 
   saveFileDialog: (options) => ipcRenderer.invoke('dialog:saveFile', options),
 
+  writeFile: (options) => ipcRenderer.invoke('file:writeDirect', options),
+
   getRecentFiles: () => ipcRenderer.invoke('recent:list'),
 
   openRecentFile: (filePath) => ipcRenderer.invoke('recent:open', filePath),

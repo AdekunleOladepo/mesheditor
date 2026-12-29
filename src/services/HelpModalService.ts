@@ -18,6 +18,7 @@ import {
 } from './workflowsData';
 import { HelpCoachService } from './HelpCoachService';
 import type { MeshEditorAppHost } from './MeshEditorAppHost';
+import { applyPlatformShortcutsToDOM } from '../utils/platformShortcuts';
 
 export { HELP_ASSISTANT_STORAGE_KEY };
 
@@ -394,6 +395,7 @@ export class HelpModalService {
         </div>
       `;
     }).join('');
+    applyPlatformShortcutsToDOM(panesWrap);
   }
 
   public switchHelpTopic(topicId: HelpTopicId, options: { focusNav?: boolean } = {}): void {

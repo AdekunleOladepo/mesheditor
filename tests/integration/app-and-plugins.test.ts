@@ -330,6 +330,7 @@ describe('MeshEditorApp, PluginManager & HostAppAdapter Integration Tests', () =
       filename: 'hero_ship',
       format: 'obj',
       selectedOnly: false,
+      saveIntent: 'export',
     });
 
     // Test that clicking the modal backdrop does not close the export dialog
@@ -406,6 +407,7 @@ describe('MeshEditorApp, PluginManager & HostAppAdapter Integration Tests', () =
       filename: 'spacestationv2',
       format: 'babylon',
       selectedOnly: false,
+      saveIntent: 'save',
     });
 
     // Marking document clean clears the unsaved indicator
