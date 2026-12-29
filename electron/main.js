@@ -654,6 +654,7 @@ function createApplicationMenu() {
       submenu: [
         {
           label: 'New Scene',
+          accelerator: 'CmdOrCtrl+Alt+N',
           click: () => sendMenuCommand('file:new'),
         },
         {

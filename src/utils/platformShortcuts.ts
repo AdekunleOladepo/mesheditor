@@ -95,10 +95,12 @@ export function formatPlatformShortcut(shortcut: string, isMac: boolean = isMacP
     return parts.join('+');
   }
 
-  // Translate textual Mac shortcuts ("Cmd+...", "Shift+Cmd+...", "Cmd/Ctrl+...") to Ctrl on Windows/Linux
+  // Translate textual Mac shortcuts ("Cmd+...", "Shift+Cmd+...", "Option+Cmd+...", "Cmd/Ctrl+...") to Ctrl on Windows/Linux
   return trimmed
     .replace(/\b(?:Cmd\/Ctrl|Ctrl\/Cmd)\+/gi, 'Ctrl+')
     .replace(/\b(?:Cmd\/Ctrl|Ctrl\/Cmd)\b/gi, 'Ctrl')
+    .replace(/\b(?:Option|Alt)\+Cmd\+/gi, 'Ctrl+Alt+')
+    .replace(/\bCmd\+(?:Option|Alt)\+/gi, 'Ctrl+Alt+')
     .replace(/\bShift\+Cmd\+/gi, 'Ctrl+Shift+')
     .replace(/\bCmd\+Shift\+/gi, 'Ctrl+Shift+')
     .replace(/\bCmd\+/gi, 'Ctrl+')
@@ -112,9 +114,10 @@ export function localizeShortcutHintText(text: string, isMac: boolean = isMacPla
   if (!text) return text;
   let result = text;
 
-  // Dual-OS parenthetical or inline pairs like "Cmd+O / Ctrl+O" or "Shift+Cmd+S / Ctrl+Shift+S" or "Cmd+Shift+Z / Ctrl+Y"
+  // Dual-OS parenthetical or inline pairs like "Cmd+O / Ctrl+O", "Shift+Cmd+S / Ctrl+Shift+S",
+  // "Option+Cmd+N / Ctrl+Alt+N", or "Cmd+Shift+Z / Ctrl+Y"
   result = result.replace(
-    /\b((?:Shift\+)?Cmd(?:\+Shift)?(?:\+[A-Za-z0-9]+)?)\s*\/\s*((?:Ctrl|Shift)(?:\+[A-Za-z0-9]+)*)\b/g,
+    /\b((?:(?:Option|Alt|Shift)\+)*Cmd(?:\+(?:Option|Alt|Shift))*(?:\+[A-Za-z0-9]+)?)\s*\/\s*((?:Ctrl|Alt|Shift)(?:\+[A-Za-z0-9]+)*)\b/g,
     (_match, macExpr, winExpr) => (isMac ? macExpr : winExpr)
   );
 
@@ -124,6 +127,8 @@ export function localizeShortcutHintText(text: string, isMac: boolean = isMacPla
 
   if (!isMac) {
     result = result
+      .replace(/\b(?:Option|Alt)\+Cmd\+/g, 'Ctrl+Alt+')
+      .replace(/\bCmd\+(?:Option|Alt)\+/g, 'Ctrl+Alt+')
       .replace(/\bShift\+Cmd\+/g, 'Ctrl+Shift+')
       .replace(/\bCmd\+Shift\+/g, 'Ctrl+Shift+')
       .replace(/\bCmd\+/g, 'Ctrl+')

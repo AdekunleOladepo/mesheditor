@@ -31,6 +31,9 @@ describe('File Menu Keyboard Shortcuts & No Initial Mesh Selection', () => {
   it('displays platform-appropriate shortcut badges for macOS and Windows/Linux (including distinct Save vs Save As)', () => {
     // macOS labels
     applyPlatformShortcutsToDOM(container, true);
+    expect(container.querySelector('#btnNewScene .shortcut-tag')?.textContent?.trim()).toBe('⌥⌘N');
+    expect(container.querySelector('#btnNewScene')?.getAttribute('title')).toContain('Option+Cmd+N');
+    expect(container.querySelector('#btnNewScene')?.getAttribute('title')).not.toContain('Ctrl+Alt+N');
     expect(container.querySelector('#btnOpenModel .shortcut-tag')?.textContent?.trim()).toBe('⌘O');
     expect(container.querySelector('#btnImportModel .shortcut-tag')?.textContent?.trim()).toBe('⌘I');
     expect(container.querySelector('#btnSaveBabylonScene .shortcut-tag')?.textContent?.trim()).toBe('⌘S');
@@ -41,6 +44,9 @@ describe('File Menu Keyboard Shortcuts & No Initial Mesh Selection', () => {
 
     // Windows / Linux labels (no Apple Command glyphs; Save and Save As have distinct shortcuts)
     applyPlatformShortcutsToDOM(container, false);
+    expect(container.querySelector('#btnNewScene .shortcut-tag')?.textContent?.trim()).toBe('Ctrl+Alt+N');
+    expect(container.querySelector('#btnNewScene')?.getAttribute('title')).toContain('Ctrl+Alt+N');
+    expect(container.querySelector('#btnNewScene')?.getAttribute('title')).not.toContain('Option+Cmd+N');
     expect(container.querySelector('#btnOpenModel .shortcut-tag')?.textContent?.trim()).toBe('Ctrl+O');
     expect(container.querySelector('#btnImportModel .shortcut-tag')?.textContent?.trim()).toBe('Ctrl+I');
     expect(container.querySelector('#btnSaveBabylonScene .shortcut-tag')?.textContent?.trim()).toBe('Ctrl+S');
@@ -50,6 +56,9 @@ describe('File Menu Keyboard Shortcuts & No Initial Mesh Selection', () => {
     expect(container.querySelector('#btnShadingWireframe .shortcut-tag')?.textContent?.trim()).toBe('Shift+Z');
     expect(container.querySelector('#btnSaveBabylonScene')?.getAttribute('title')).toContain('Ctrl+S');
     expect(container.querySelector('#btnSaveBabylonScene')?.getAttribute('title')).not.toContain('Cmd+S');
+    expect(formatPlatformShortcut('⌥⌘N', false)).toBe('Ctrl+Alt+N');
+    expect(formatPlatformShortcut('Option+Cmd+N / Ctrl+Alt+N', true)).toBe('Option+Cmd+N');
+    expect(formatPlatformShortcut('Option+Cmd+N / Ctrl+Alt+N', false)).toBe('Ctrl+Alt+N');
     expect(formatPlatformShortcut('⌘S', false)).toBe('Ctrl+S');
     expect(formatPlatformShortcut('⇧⌘S', false)).toBe('Ctrl+Shift+S');
   });
@@ -155,12 +164,79 @@ describe('File Menu Keyboard Shortcuts & No Initial Mesh Selection', () => {
     expect(exportSpy).toHaveBeenCalledTimes(2);
   });
 
-  it('prevents browser default for Cmd+O and Cmd+I without opening dialogs while AI is generating', () => {
+  it('triggers New Scene via Option+Cmd+N (including macOS dead-key events) and Ctrl+Alt+N without intercepting Cmd+N', async () => {
+    const newSceneSpy = vi.spyOn(app, 'newScene').mockResolvedValue(true);
+
+    // macOS Option+Cmd+N produces a dead key ('Dead' / '˜') with code 'KeyN'
+    const macOptCmdN = new KeyboardEvent('keydown', {
+      key: 'Dead',
+      code: 'KeyN',
+      metaKey: true,
+      altKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(macOptCmdN);
+    expect(macOptCmdN.defaultPrevented).toBe(true);
+    expect(newSceneSpy).toHaveBeenCalledTimes(1);
+
+    // Windows / Linux Ctrl+Alt+N
+    const winCtrlAltN = new KeyboardEvent('keydown', {
+      key: 'n',
+      code: 'KeyN',
+      ctrlKey: true,
+      altKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(winCtrlAltN);
+    expect(winCtrlAltN.defaultPrevented).toBe(true);
+    expect(newSceneSpy).toHaveBeenCalledTimes(2);
+
+    // Bare Cmd+N / Ctrl+N / Cmd+Shift+N must NOT be intercepted
+    const cmdN = new KeyboardEvent('keydown', {
+      key: 'n',
+      code: 'KeyN',
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(cmdN);
+    expect(cmdN.defaultPrevented).toBe(false);
+    expect(newSceneSpy).toHaveBeenCalledTimes(2);
+
+    const cmdShiftN = new KeyboardEvent('keydown', {
+      key: 'N',
+      code: 'KeyN',
+      metaKey: true,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(cmdShiftN);
+    expect(cmdShiftN.defaultPrevented).toBe(false);
+    expect(newSceneSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('prevents browser default for Option+Cmd+N, Cmd+O, and Cmd+I without opening dialogs while AI is generating', () => {
+    const newSceneSpy = vi.spyOn(app, 'newScene').mockResolvedValue(false);
     const openSpy = vi.spyOn(app, 'triggerOpenModel').mockResolvedValue(undefined);
     const importSpy = vi.spyOn(app, 'triggerImportModel').mockResolvedValue(undefined);
     const exportSpy = vi.spyOn(app, 'openExportDialog');
 
     vi.spyOn(app, 'isAIGenerating', 'get').mockReturnValue(true);
+
+    const optCmdN = new KeyboardEvent('keydown', {
+      key: 'Dead',
+      code: 'KeyN',
+      metaKey: true,
+      altKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(optCmdN);
+    expect(optCmdN.defaultPrevented).toBe(true);
+    expect(newSceneSpy).not.toHaveBeenCalled();
 
     const cmdO = new KeyboardEvent('keydown', { key: 'o', metaKey: true, bubbles: true, cancelable: true });
     window.dispatchEvent(cmdO);

@@ -1524,6 +1524,10 @@ export const HELP_ASSISTANT_TOPICS: HelpTopicDefinition[] = [
               <td>Duplicate selected mesh(es)</td>
             </tr>
             <tr>
+              <td><span class="shortcut-tag">Option+Cmd+N / Ctrl+Alt+N</span></td>
+              <td>Discard current work and start a new empty scene</td>
+            </tr>
+            <tr>
               <td><span class="shortcut-tag">Cmd+O / Ctrl+O</span></td>
               <td>Open 3D model or scene file (replaces current scene)</td>
             </tr>

@@ -309,6 +309,11 @@ export class InputAndFileService {
         return;
       }
 
+      const newSceneConfirmModal = this.app.getElement<HTMLElement>('newSceneConfirmModal');
+      if (newSceneConfirmModal?.classList.contains('active')) {
+        return;
+      }
+
       const aiImagePreviewModal = this.app.getElement<HTMLDialogElement>('aiImagePreviewModal');
       const isAIImagePreviewOpen = Boolean(
         aiImagePreviewModal && (aiImagePreviewModal.open || aiImagePreviewModal.hasAttribute('open'))
@@ -353,6 +358,9 @@ export class InputAndFileService {
       }
 
       const key = e.key.toLowerCase();
+      // Option+Cmd+N (macOS) / Ctrl+Alt+N (Windows/Linux); check e.code because Option+N is a dead key on macOS
+      const isNewSceneShortcut =
+        (e.metaKey || e.ctrlKey) && e.altKey && !e.shiftKey && (key === 'n' || e.code === 'KeyN');
 
       // Ensure WASD / Arrow camera navigation works even if canvas lost focus (e.g. clicked toolbar button or UI)
       if (isNavigationKey(key, e)) {
@@ -393,6 +401,8 @@ export class InputAndFileService {
           this.app.closeExportDialog();
           this.app.closeScreenshotDialog();
           this.app.closeAboutModal();
+        } else if (isNewSceneShortcut) {
+          e.preventDefault();
         } else if ((e.metaKey || e.ctrlKey) && !e.altKey && (key === 's' || (!e.shiftKey && (key === 'o' || key === 'i')))) {
           e.preventDefault();
         } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && key === 'e') {
@@ -446,6 +456,9 @@ export class InputAndFileService {
       } else if ((e.metaKey || e.ctrlKey) && key === 'd') {
         e.preventDefault();
         this.app.service.duplicateSelectedMesh();
+      } else if (isNewSceneShortcut) {
+        e.preventDefault();
+        void this.app.newScene?.();
       } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && key === 'o') {
         e.preventDefault();
         void this.app.triggerOpenModel();
@@ -585,6 +598,9 @@ export class InputAndFileService {
       }
 
       const key = e.key.toLowerCase();
+      // Option+Cmd+N (macOS) / Ctrl+Alt+N (Windows/Linux); check e.code because Option+N is a dead key on macOS
+      const isNewSceneShortcut =
+        (e.metaKey || e.ctrlKey) && e.altKey && !e.shiftKey && (key === 'n' || e.code === 'KeyN');
       if (e.key === 'Meta' || e.key === 'Control' || (!e.metaKey && !e.ctrlKey)) {
         this.app.service.setSnapModifierActive(false);
       }

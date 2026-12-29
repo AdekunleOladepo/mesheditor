@@ -1874,6 +1874,10 @@ export class MeshEditorApp {
       return Promise.resolve(true);
     }
 
+    if (modal.classList.contains('active')) {
+      return Promise.resolve(false);
+    }
+
     return new Promise<boolean>((resolve) => {
       let settled = false;
 
