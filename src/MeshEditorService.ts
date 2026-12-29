@@ -467,8 +467,18 @@ export class MeshEditorService {
 
   // Parameters
   public sceneParams = {
-    clearColor: '#141820',
-    clearColorSecondary: '#263248',
+    clearColor:
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches
+        ? '#141820'
+        : '#e4e9f0',
+    clearColorSecondary:
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches
+        ? '#263248'
+        : '#cdd6e3',
     sceneBackgroundMode: 'solid' as SceneBackgroundMode,
     grid: true,
     gridSize: 20,

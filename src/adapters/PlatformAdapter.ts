@@ -50,6 +50,9 @@ export interface ElectronBridgeAPI {
   setWindowTitle?(title: string): void;
   setRepresentedFilename?(filePath: string): void;
   setDocumentEdited?(isEdited: boolean): void;
+  performEditAction?(
+    action: 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'pasteAndMatchStyle' | 'delete' | 'selectAll'
+  ): void;
 }
 
 declare global {

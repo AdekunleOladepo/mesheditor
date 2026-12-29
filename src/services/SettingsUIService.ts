@@ -25,12 +25,32 @@ import type { MeshEditorAppHost } from './MeshEditorAppHost';
 
 export const SETTINGS_STORAGE_KEY = 'mesheditor_settings';
 
+export type MeshEditorThemeMode = 'system' | 'light' | 'dark';
+
+export const LIGHT_THEME_DEFAULTS = {
+  uiBackgroundColor: '#f6f8fa',
+  uiTextColor: '#1f2328',
+  uiAccentColor: '#0969da',
+  clearColor: '#e4e9f0',
+  clearColorSecondary: '#cdd6e3',
+} as const;
+
+export const DARK_THEME_DEFAULTS = {
+  uiBackgroundColor: '#0b0e14',
+  uiTextColor: '#f0f6fc',
+  uiAccentColor: '#2f81f7',
+  clearColor: '#141820',
+  clearColorSecondary: '#263248',
+} as const;
+
 export interface MeshEditorUITheme {
-  /** Base UI background color (hex, e.g. '#0f1218'). Panel, header, and input surfaces are derived automatically. Does not affect the 3D canvas. */
+  /** Color scheme mode: 'system' follows OS preference (light by default), or force 'light' / 'dark'. */
+  mode?: MeshEditorThemeMode;
+  /** Base UI background color (hex, e.g. '#f6f8fa'). Panel, header, and input surfaces are derived automatically. Does not affect the 3D canvas. */
   background?: string;
-  /** Primary UI text color (hex, e.g. '#f0f6fc'). Secondary text, muted labels, borders, and hover contrast are derived automatically. */
+  /** Primary UI text color (hex, e.g. '#1f2328'). Secondary text, muted labels, borders, and hover contrast are derived automatically. */
   text?: string;
-  /** Primary UI accent color (hex, e.g. '#58a6ff'). Hover, active, focus, and highlight tints are derived automatically. */
+  /** Primary UI accent color (hex, e.g. '#0969da'). Hover, active, focus, and highlight tints are derived automatically. */
   accent?: string;
   /** Optional accent text color (hex, e.g. '#1d4ed8') for accent headings, badges, and links. When omitted, derived automatically from accent + text. */
   accentText?: string;
@@ -50,6 +70,7 @@ export interface MeshEditorSettings {
   vertexColor: string;
   vertexSelectionColor: string;
   voxelToolColor: string;
+  uiThemeMode: MeshEditorThemeMode;
   uiBackgroundColor: string;
   uiTextColor: string;
   uiAccentColor: string;
@@ -75,13 +96,14 @@ export const DEFAULT_MESH_EDITOR_SETTINGS: MeshEditorSettings = {
   vertexColor: '#00d9ff',
   vertexSelectionColor: '#ffa61a',
   voxelToolColor: '#ffd91a',
-  uiBackgroundColor: '#0b0e14',
-  uiTextColor: '#f0f6fc',
-  uiAccentColor: '#2f81f7',
+  uiThemeMode: 'system',
+  uiBackgroundColor: LIGHT_THEME_DEFAULTS.uiBackgroundColor,
+  uiTextColor: LIGHT_THEME_DEFAULTS.uiTextColor,
+  uiAccentColor: LIGHT_THEME_DEFAULTS.uiAccentColor,
   uiAccentTextColor: '',
   sceneBackgroundMode: 'solid',
-  clearColor: '#141820',
-  clearColorSecondary: '#263248',
+  clearColor: LIGHT_THEME_DEFAULTS.clearColor,
+  clearColorSecondary: LIGHT_THEME_DEFAULTS.clearColorSecondary,
   highPolyHighlightThreshold: 200000,
   idleRenderThrottling: false,
 };
@@ -89,6 +111,7 @@ export const DEFAULT_MESH_EDITOR_SETTINGS: MeshEditorSettings = {
 export class SettingsUIService {
   public activeSettingsTab: 'editing' | 'ai' = 'editing';
   public syncAISettingsControlsUI: (() => void) | null = null;
+  private uiThemeMode: MeshEditorThemeMode = DEFAULT_MESH_EDITOR_SETTINGS.uiThemeMode;
   private uiBackgroundColor: string = DEFAULT_MESH_EDITOR_SETTINGS.uiBackgroundColor;
   private uiTextColor: string = DEFAULT_MESH_EDITOR_SETTINGS.uiTextColor;
   private uiAccentColor: string = DEFAULT_MESH_EDITOR_SETTINGS.uiAccentColor;
@@ -97,9 +120,124 @@ export class SettingsUIService {
   private hasCustomUIText: boolean = false;
   private hasCustomUIAccent: boolean = false;
   private hasCustomUIAccentText: boolean = false;
+  private hasCustomClearColor: boolean = false;
+  private hasCustomClearColorSecondary: boolean = false;
+  private colorSchemeMediaQuery: MediaQueryList | null = null;
+  private colorSchemeMediaListener: (() => void) | null = null;
   private codexAuthPollTimer: ReturnType<typeof setInterval> | null = null;
 
-  constructor(private readonly app: MeshEditorAppHost) {}
+  constructor(private readonly app: MeshEditorAppHost) {
+    this.initSystemColorSchemeListener();
+    this.syncDefaultsForActiveScheme({ updateViewport: false });
+  }
+
+  public dispose(): void {
+    this.stopCodexAuthPolling();
+    if (this.colorSchemeMediaQuery && this.colorSchemeMediaListener) {
+      try {
+        if (typeof this.colorSchemeMediaQuery.removeEventListener === 'function') {
+          this.colorSchemeMediaQuery.removeEventListener('change', this.colorSchemeMediaListener);
+        } else if (typeof (this.colorSchemeMediaQuery as any).removeListener === 'function') {
+          (this.colorSchemeMediaQuery as any).removeListener(this.colorSchemeMediaListener);
+        }
+      } catch {
+        // Ignore cleanup errors
+      }
+      this.colorSchemeMediaQuery = null;
+      this.colorSchemeMediaListener = null;
+    }
+  }
+
+  private initSystemColorSchemeListener(): void {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    try {
+      const mql = window.matchMedia('(prefers-color-scheme: dark)');
+      const onChange = () => {
+        if (this.uiThemeMode === 'system') {
+          this.syncDefaultsForActiveScheme({ updateViewport: true });
+          this.syncSettingsUI();
+        }
+      };
+      if (typeof mql.addEventListener === 'function') {
+        mql.addEventListener('change', onChange);
+      } else if (typeof (mql as any).addListener === 'function') {
+        (mql as any).addListener(onChange);
+      }
+      this.colorSchemeMediaQuery = mql;
+      this.colorSchemeMediaListener = onChange;
+    } catch {
+      // Ignore environments with stubbed matchMedia
+    }
+  }
+
+  private getSystemColorScheme(): 'light' | 'dark' {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      try {
+        return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      } catch {
+        return 'light';
+      }
+    }
+    return 'light';
+  }
+
+  public getUIThemeMode(): MeshEditorThemeMode {
+    return this.uiThemeMode;
+  }
+
+  public getResolvedColorScheme(): 'light' | 'dark' {
+    if (this.uiThemeMode === 'dark') return 'dark';
+    if (this.uiThemeMode === 'light') return 'light';
+    return this.getSystemColorScheme();
+  }
+
+  private getThemeDefaultsForScheme(scheme: 'light' | 'dark') {
+    return scheme === 'dark' ? DARK_THEME_DEFAULTS : LIGHT_THEME_DEFAULTS;
+  }
+
+  private updateColorSchemeMeta(value: 'light dark' | 'light' | 'dark'): void {
+    if (!this.isStandaloneDocumentRoot() || typeof document === 'undefined') return;
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+    if (meta) {
+      meta.setAttribute('content', value);
+    }
+  }
+
+  private syncDefaultsForActiveScheme(options: { updateViewport?: boolean } = {}): void {
+    const scheme = this.getResolvedColorScheme();
+    const defaults = this.getThemeDefaultsForScheme(scheme);
+
+    if (!this.hasCustomUIBackground) {
+      this.uiBackgroundColor = defaults.uiBackgroundColor;
+    }
+    if (!this.hasCustomUIText) {
+      this.uiTextColor = defaults.uiTextColor;
+    }
+    if (!this.hasCustomUIAccent) {
+      this.uiAccentColor = defaults.uiAccentColor;
+    }
+
+    if (this.hasCustomUIBackground) {
+      const effectiveBgScheme = this.isLightHexColor(this.uiBackgroundColor) ? 'light' : 'dark';
+      this.applyCSSThemeVariable('color-scheme', effectiveBgScheme);
+      this.updateColorSchemeMeta(effectiveBgScheme);
+    } else if (this.uiThemeMode === 'light' || this.uiThemeMode === 'dark') {
+      this.applyCSSThemeVariable('color-scheme', this.uiThemeMode);
+      this.updateColorSchemeMeta(this.uiThemeMode);
+    } else {
+      this.applyCSSThemeVariable('color-scheme', null);
+      this.updateColorSchemeMeta('light dark');
+    }
+
+    if (options.updateViewport && this.app.service?.sceneParams) {
+      if (!this.hasCustomClearColor) {
+        this.app.service.setClearColor(defaults.clearColor);
+      }
+      if (!this.hasCustomClearColorSecondary) {
+        this.app.service.setClearColorSecondary(defaults.clearColorSecondary);
+      }
+    }
+  }
 
   private stopCodexAuthPolling(): void {
     if (this.codexAuthPollTimer !== null) {
@@ -169,7 +307,7 @@ export class SettingsUIService {
     }
   }
 
-  public getUITheme(): Required<MeshEditorUITheme> {
+  public getUITheme(): { background: string; text: string; accent: string; accentText: string } {
     return {
       background: this.uiBackgroundColor,
       text: this.uiTextColor,
@@ -178,24 +316,41 @@ export class SettingsUIService {
     };
   }
 
+  public setUIThemeMode(mode: MeshEditorThemeMode, options: { persist?: boolean; updateViewport?: boolean } = {}): void {
+    const validMode: MeshEditorThemeMode = mode === 'light' || mode === 'dark' || mode === 'system' ? mode : 'system';
+    this.uiThemeMode = validMode;
+    this.syncDefaultsForActiveScheme({ updateViewport: options.updateViewport ?? true });
+    this.syncSettingsUI();
+    if (options.persist) {
+      this.saveSettingsToStorage();
+    }
+  }
+
   public setUITheme(theme: MeshEditorUITheme, options: { persist?: boolean } = {}): void {
+    if (theme.mode === 'system' || theme.mode === 'light' || theme.mode === 'dark') {
+      this.uiThemeMode = theme.mode;
+      this.syncDefaultsForActiveScheme({ updateViewport: false });
+    }
+    const schemeDefaults = this.getThemeDefaultsForScheme(this.getResolvedColorScheme());
     if (typeof theme.background === 'string' && theme.background.trim()) {
       const normalizedBg = this.normalizeHexColor(theme.background, this.uiBackgroundColor);
       this.uiBackgroundColor = normalizedBg;
-      this.hasCustomUIBackground = normalizedBg !== DEFAULT_MESH_EDITOR_SETTINGS.uiBackgroundColor;
+      this.hasCustomUIBackground = normalizedBg !== schemeDefaults.uiBackgroundColor;
       this.applyCSSThemeVariable('--bg-primary', normalizedBg);
-      this.applyCSSThemeVariable('color-scheme', this.isLightHexColor(normalizedBg) ? 'light' : 'dark');
+      const effectiveScheme = this.isLightHexColor(normalizedBg) ? 'light' : 'dark';
+      this.applyCSSThemeVariable('color-scheme', effectiveScheme);
+      this.updateColorSchemeMeta(effectiveScheme);
     }
     if (typeof theme.text === 'string' && theme.text.trim()) {
       const normalizedText = this.normalizeHexColor(theme.text, this.uiTextColor);
       this.uiTextColor = normalizedText;
-      this.hasCustomUIText = normalizedText !== DEFAULT_MESH_EDITOR_SETTINGS.uiTextColor;
+      this.hasCustomUIText = normalizedText !== schemeDefaults.uiTextColor;
       this.applyCSSThemeVariable('--text-primary', normalizedText);
     }
     if (typeof theme.accent === 'string' && theme.accent.trim()) {
       const normalizedAccent = this.normalizeHexColor(theme.accent, this.uiAccentColor);
       this.uiAccentColor = normalizedAccent;
-      this.hasCustomUIAccent = normalizedAccent !== DEFAULT_MESH_EDITOR_SETTINGS.uiAccentColor;
+      this.hasCustomUIAccent = normalizedAccent !== schemeDefaults.uiAccentColor;
       this.applyCSSThemeVariable('--accent-color', normalizedAccent);
     }
     if (typeof theme.accentText === 'string') {
@@ -218,9 +373,7 @@ export class SettingsUIService {
   }
 
   public resetUITheme(options: { persist?: boolean } = {}): void {
-    this.uiBackgroundColor = DEFAULT_MESH_EDITOR_SETTINGS.uiBackgroundColor;
-    this.uiTextColor = DEFAULT_MESH_EDITOR_SETTINGS.uiTextColor;
-    this.uiAccentColor = DEFAULT_MESH_EDITOR_SETTINGS.uiAccentColor;
+    this.uiThemeMode = DEFAULT_MESH_EDITOR_SETTINGS.uiThemeMode;
     this.uiAccentTextColor = DEFAULT_MESH_EDITOR_SETTINGS.uiAccentTextColor;
     this.hasCustomUIBackground = false;
     this.hasCustomUIText = false;
@@ -231,6 +384,7 @@ export class SettingsUIService {
     this.applyCSSThemeVariable('--accent-color', null);
     this.applyCSSThemeVariable('--accent-text', null);
     this.applyCSSThemeVariable('color-scheme', null);
+    this.syncDefaultsForActiveScheme({ updateViewport: false });
     this.syncUIThemeControls();
     if (options.persist) {
       this.saveSettingsToStorage();
@@ -238,6 +392,9 @@ export class SettingsUIService {
   }
 
   private syncUIThemeControls(): void {
+    const modeSelect = this.app.getElement<HTMLSelectElement>('settingUIThemeMode');
+    if (modeSelect) modeSelect.value = this.uiThemeMode;
+
     const bgInput = this.app.getElement<HTMLInputElement>('settingUIBackgroundColor');
     const bgHex = this.app.getElement<HTMLElement>('settingUIBackgroundColorHex');
     if (bgInput) bgInput.value = this.uiBackgroundColor;
@@ -416,12 +573,31 @@ export class SettingsUIService {
   }
 
   public loadSettingsFromStorage(): void {
-    if (typeof localStorage === 'undefined') return;
+    if (typeof localStorage === 'undefined') {
+      this.syncDefaultsForActiveScheme({ updateViewport: true });
+      return;
+    }
     try {
       const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-      if (!raw) return;
+      if (!raw) {
+        this.syncDefaultsForActiveScheme({ updateViewport: true });
+        return;
+      }
       const parsed = JSON.parse(raw) as Partial<MeshEditorSettings>;
-      if (!parsed || typeof parsed !== 'object') return;
+      if (!parsed || typeof parsed !== 'object') {
+        this.syncDefaultsForActiveScheme({ updateViewport: true });
+        return;
+      }
+
+      if (parsed.uiThemeMode === 'system' || parsed.uiThemeMode === 'light' || parsed.uiThemeMode === 'dark') {
+        this.uiThemeMode = parsed.uiThemeMode;
+      } else {
+        this.uiThemeMode = DEFAULT_MESH_EDITOR_SETTINGS.uiThemeMode;
+      }
+      this.syncDefaultsForActiveScheme({ updateViewport: true });
+
+      const activeDefaults = this.getThemeDefaultsForScheme(this.getResolvedColorScheme());
+      const isLegacyUnmodeled = parsed.uiThemeMode === undefined;
 
       if (typeof parsed.grid === 'boolean') {
         this.app.service.setGridVisible(parsed.grid);
@@ -449,33 +625,52 @@ export class SettingsUIService {
       for (const binding of this.getColorSettingBindings()) {
         const val = parsed[binding.key];
         if (typeof val === 'string' && val.trim()) {
-          binding.apply(val);
+          if (binding.key === 'clearColor') {
+            const norm = this.normalizeHexColor(val, activeDefaults.clearColor);
+            const isDefaultColor =
+              norm === activeDefaults.clearColor || (isLegacyUnmodeled && norm === DARK_THEME_DEFAULTS.clearColor);
+            if (!isDefaultColor) {
+              this.hasCustomClearColor = true;
+              binding.apply(norm);
+            }
+          } else if (binding.key === 'clearColorSecondary') {
+            const norm = this.normalizeHexColor(val, activeDefaults.clearColorSecondary);
+            const isDefaultColor =
+              norm === activeDefaults.clearColorSecondary ||
+              (isLegacyUnmodeled && norm === DARK_THEME_DEFAULTS.clearColorSecondary);
+            if (!isDefaultColor) {
+              this.hasCustomClearColorSecondary = true;
+              binding.apply(norm);
+            }
+          } else {
+            binding.apply(val);
+          }
         }
       }
       if (typeof parsed.uiBackgroundColor === 'string' && parsed.uiBackgroundColor.trim()) {
-        const normalizedBg = this.normalizeHexColor(
-          parsed.uiBackgroundColor,
-          DEFAULT_MESH_EDITOR_SETTINGS.uiBackgroundColor
-        );
-        if (normalizedBg !== DEFAULT_MESH_EDITOR_SETTINGS.uiBackgroundColor) {
+        const normalizedBg = this.normalizeHexColor(parsed.uiBackgroundColor, activeDefaults.uiBackgroundColor);
+        const isDefaultBg =
+          normalizedBg === activeDefaults.uiBackgroundColor ||
+          (isLegacyUnmodeled && normalizedBg === DARK_THEME_DEFAULTS.uiBackgroundColor);
+        if (!isDefaultBg) {
           this.setUITheme({ background: normalizedBg }, { persist: false });
         }
       }
       if (typeof parsed.uiTextColor === 'string' && parsed.uiTextColor.trim()) {
-        const normalizedText = this.normalizeHexColor(
-          parsed.uiTextColor,
-          DEFAULT_MESH_EDITOR_SETTINGS.uiTextColor
-        );
-        if (normalizedText !== DEFAULT_MESH_EDITOR_SETTINGS.uiTextColor) {
+        const normalizedText = this.normalizeHexColor(parsed.uiTextColor, activeDefaults.uiTextColor);
+        const isDefaultText =
+          normalizedText === activeDefaults.uiTextColor ||
+          (isLegacyUnmodeled && normalizedText === DARK_THEME_DEFAULTS.uiTextColor);
+        if (!isDefaultText) {
           this.setUITheme({ text: normalizedText }, { persist: false });
         }
       }
       if (typeof parsed.uiAccentColor === 'string' && parsed.uiAccentColor.trim()) {
-        const normalizedAccent = this.normalizeHexColor(
-          parsed.uiAccentColor,
-          DEFAULT_MESH_EDITOR_SETTINGS.uiAccentColor
-        );
-        if (normalizedAccent !== DEFAULT_MESH_EDITOR_SETTINGS.uiAccentColor) {
+        const normalizedAccent = this.normalizeHexColor(parsed.uiAccentColor, activeDefaults.uiAccentColor);
+        const isDefaultAccent =
+          normalizedAccent === activeDefaults.uiAccentColor ||
+          (isLegacyUnmodeled && normalizedAccent === DARK_THEME_DEFAULTS.uiAccentColor);
+        if (!isDefaultAccent) {
           this.setUITheme({ accent: normalizedAccent }, { persist: false });
         }
       }
@@ -490,6 +685,7 @@ export class SettingsUIService {
   public saveSettingsToStorage(): void {
     if (typeof localStorage === 'undefined') return;
     try {
+      const activeDefaults = this.getThemeDefaultsForScheme(this.getResolvedColorScheme());
       const payload: MeshEditorSettings = {
         grid: !!this.app.service.sceneParams.grid,
         gridSize: this.app.service.sceneParams.gridSize,
@@ -504,15 +700,10 @@ export class SettingsUIService {
         vertexColor: this.app.service.sceneParams.vertexColor,
         vertexSelectionColor: this.app.service.sceneParams.vertexSelectionColor,
         voxelToolColor: this.app.service.sceneParams.voxelToolColor,
-        uiBackgroundColor: this.hasCustomUIBackground
-          ? this.uiBackgroundColor
-          : DEFAULT_MESH_EDITOR_SETTINGS.uiBackgroundColor,
-        uiTextColor: this.hasCustomUIText
-          ? this.uiTextColor
-          : DEFAULT_MESH_EDITOR_SETTINGS.uiTextColor,
-        uiAccentColor: this.hasCustomUIAccent
-          ? this.uiAccentColor
-          : DEFAULT_MESH_EDITOR_SETTINGS.uiAccentColor,
+        uiThemeMode: this.uiThemeMode,
+        uiBackgroundColor: this.hasCustomUIBackground ? this.uiBackgroundColor : activeDefaults.uiBackgroundColor,
+        uiTextColor: this.hasCustomUIText ? this.uiTextColor : activeDefaults.uiTextColor,
+        uiAccentColor: this.hasCustomUIAccent ? this.uiAccentColor : activeDefaults.uiAccentColor,
         uiAccentTextColor: this.hasCustomUIAccentText ? this.uiAccentTextColor : '',
         sceneBackgroundMode: this.app.service.sceneParams.sceneBackgroundMode,
         clearColor: this.app.service.sceneParams.clearColor,
@@ -622,11 +813,20 @@ export class SettingsUIService {
     this.app.service.setRotateSnap(DEFAULT_MESH_EDITOR_SETTINGS.rotateSnap);
     this.app.service.setHighPolyHighlightThreshold(DEFAULT_MESH_EDITOR_SETTINGS.highPolyHighlightThreshold);
     this.app.service.setIdleRenderThrottling(DEFAULT_MESH_EDITOR_SETTINGS.idleRenderThrottling);
+    this.hasCustomClearColor = false;
+    this.hasCustomClearColorSecondary = false;
+    this.resetUITheme({ persist: false });
+    const schemeDefaults = this.getThemeDefaultsForScheme(this.getResolvedColorScheme());
     for (const binding of this.getColorSettingBindings()) {
-      binding.apply(DEFAULT_MESH_EDITOR_SETTINGS[binding.key]);
+      if (binding.key === 'clearColor') {
+        binding.apply(schemeDefaults.clearColor);
+      } else if (binding.key === 'clearColorSecondary') {
+        binding.apply(schemeDefaults.clearColorSecondary);
+      } else {
+        binding.apply(DEFAULT_MESH_EDITOR_SETTINGS[binding.key]);
+      }
     }
     this.app.service.setSceneBackgroundMode(DEFAULT_MESH_EDITOR_SETTINGS.sceneBackgroundMode);
-    this.resetUITheme({ persist: false });
 
     this.syncSettingsUI();
     this.app.updatePanelButtonStates();
@@ -971,6 +1171,11 @@ export class SettingsUIService {
       if (!colorEl) continue;
 
       const applyAndPersistColor = () => {
+        if (binding.key === 'clearColor') {
+          this.hasCustomClearColor = true;
+        } else if (binding.key === 'clearColorSecondary') {
+          this.hasCustomClearColorSecondary = true;
+        }
         binding.apply(colorEl.value);
         const normalized = this.app.service.sceneParams[binding.key];
         if (colorEl.value.toLowerCase() !== normalized.toLowerCase()) {
@@ -993,6 +1198,14 @@ export class SettingsUIService {
         this.app.service.setSceneBackgroundMode(val);
         this.syncSceneBgModeState();
         this.saveSettingsToStorage();
+      });
+    }
+
+    const uiThemeModeSelect = this.app.getElement<HTMLSelectElement>('settingUIThemeMode');
+    if (uiThemeModeSelect) {
+      uiThemeModeSelect.addEventListener('change', () => {
+        const nextMode = uiThemeModeSelect.value as MeshEditorThemeMode;
+        this.setUIThemeMode(nextMode, { persist: true, updateViewport: true });
       });
     }
 

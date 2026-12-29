@@ -48,6 +48,7 @@ export class MeshEditorElement extends HTMLElement {
       'show-toolbar',
       'show-inspector',
       'show-stats',
+      'theme-mode',
       'theme-bg',
       'theme-text',
       'theme-accent',
@@ -165,13 +166,18 @@ export class MeshEditorElement extends HTMLElement {
 
     const layoutAttr = this.getAttribute('layout') as 'floating' | 'stackpanel' | 'dock' | null;
     const initialModelUrl = this.getAttribute('src') || this.getAttribute('model-url') || undefined;
+    const themeModeAttr = this.getAttribute('theme-mode') as 'system' | 'light' | 'dark' | null;
     const themeBgAttr = this.getAttribute('theme-bg') || undefined;
     const themeTextAttr = this.getAttribute('theme-text') || undefined;
     const themeAccentAttr = this.getAttribute('theme-accent') || undefined;
     const themeAccentTextAttr = this.getAttribute('theme-accent-text') || undefined;
     const initialTheme: MeshEditorUITheme | undefined =
-      themeBgAttr || themeTextAttr || themeAccentAttr || themeAccentTextAttr
+      themeModeAttr || themeBgAttr || themeTextAttr || themeAccentAttr || themeAccentTextAttr
         ? {
+            mode:
+              themeModeAttr === 'system' || themeModeAttr === 'light' || themeModeAttr === 'dark'
+                ? themeModeAttr
+                : undefined,
             background: themeBgAttr,
             text: themeTextAttr,
             accent: themeAccentAttr,
@@ -296,6 +302,13 @@ export class MeshEditorElement extends HTMLElement {
       case 'show-stats':
         this.setStatusVisible(newValue !== 'false');
         break;
+      case 'theme-mode':
+        if (newValue === 'system' || newValue === 'light' || newValue === 'dark') {
+          this.app.setUIThemeMode(newValue, { persist: false, updateViewport: true });
+        } else {
+          this.app.setUIThemeMode('system', { persist: false, updateViewport: true });
+        }
+        break;
       case 'theme-bg':
         if (newValue) {
           this.app.setUITheme({ background: newValue }, { persist: false });
@@ -398,7 +411,7 @@ export class MeshEditorElement extends HTMLElement {
   /**
    * Returns the active UI theme colors.
    */
-  public getTheme(): Required<MeshEditorUITheme> | null {
+  public getTheme(): { background: string; text: string; accent: string; accentText: string } | null {
     return this.app ? this.app.getUITheme() : null;
   }
 

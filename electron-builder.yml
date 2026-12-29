@@ -9,6 +9,9 @@ directories:
   output: release
   buildResources: build
 
+toolsets:
+  appimage: "1.0.3"
+
 files:
   - dist/**/*
   - electron/**/*
@@ -93,6 +96,9 @@ nsis:
 
 portable:
   artifactName: "MeshEditor-${version}-win-${arch}-portable.${ext}"
+
+appImage:
+  artifactName: "MeshEditor-${version}-${arch}.${ext}"
 
 linux:
   category: Graphics

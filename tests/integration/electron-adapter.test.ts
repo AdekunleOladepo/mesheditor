@@ -21,6 +21,7 @@ describe('ElectronPlatformAdapter Integration Tests', () => {
       setWindowTitle: vi.fn(),
       setRepresentedFilename: vi.fn(),
       setDocumentEdited: vi.fn(),
+      performEditAction: vi.fn(),
       previewFile: vi.fn().mockResolvedValue({ success: true }),
       previewSnapshot: vi.fn().mockResolvedValue({ success: true, filePath: '/tmp/test.png' }),
       notifyReady: vi.fn(),
@@ -232,6 +233,61 @@ describe('ElectronPlatformAdapter Integration Tests', () => {
 
     await adapter.clearRecentFiles();
     expect(mockBridge.clearRecentFiles).toHaveBeenCalled();
+  });
+
+  it('delegates copy/paste/undo/redo to native webContents when editing form fields or modals are open', async () => {
+    const adapter = new ElectronPlatformAdapter(mockBridge);
+    adapter.initialize(mockApp as MeshEditorApp);
+
+    const dialogEl = document.createElement('dialog');
+    dialogEl.setAttribute('open', '');
+    const inputEl = document.createElement('input');
+    inputEl.type = 'text';
+    inputEl.value = 'https://api.example.com';
+    dialogEl.appendChild(inputEl);
+    document.body.appendChild(dialogEl);
+
+    try {
+      // Focus text input inside open Settings-like dialog
+      inputEl.focus();
+
+      await mockBridge.menuListener!('edit:copy');
+      await mockBridge.menuListener!('edit:paste');
+      await mockBridge.menuListener!('edit:undo');
+      await mockBridge.menuListener!('edit:redo');
+      await mockBridge.menuListener!('edit:delete');
+      await mockBridge.menuListener!('view:focus');
+
+      expect(mockBridge.performEditAction).toHaveBeenNthCalledWith(1, 'copy');
+      expect(mockBridge.performEditAction).toHaveBeenNthCalledWith(2, 'paste');
+      expect(mockBridge.performEditAction).toHaveBeenNthCalledWith(3, 'undo');
+      expect(mockBridge.performEditAction).toHaveBeenNthCalledWith(4, 'redo');
+      expect(mockApp.service!.copySelected).not.toHaveBeenCalled();
+      expect(mockApp.service!.pasteAtCursor).not.toHaveBeenCalled();
+      expect(mockApp.service!.undo).not.toHaveBeenCalled();
+      expect(mockApp.service!.redo).not.toHaveBeenCalled();
+      expect(mockApp.service!.deleteSelected).not.toHaveBeenCalled();
+      expect(mockApp.service!.focusOnSelected).not.toHaveBeenCalled();
+
+      // Even when input is blurred, an open modal blocks 3D mesh paste/delete shortcuts
+      inputEl.blur();
+      await mockBridge.menuListener!('edit:paste');
+      await mockBridge.menuListener!('edit:duplicate');
+      expect(mockApp.service!.pasteAtCursor).not.toHaveBeenCalled();
+      expect(mockApp.service!.duplicateSelectedMesh).not.toHaveBeenCalled();
+    } finally {
+      dialogEl.remove();
+    }
+
+    // With no modal open and no focused form field, 3D scene commands run normally
+    await mockBridge.menuListener!('edit:copy');
+    await mockBridge.menuListener!('edit:paste');
+    await mockBridge.menuListener!('edit:undo');
+    await mockBridge.menuListener!('edit:redo');
+    expect(mockApp.service!.copySelected).toHaveBeenCalledTimes(1);
+    expect(mockApp.service!.pasteAtCursor).toHaveBeenCalledTimes(1);
+    expect(mockApp.service!.undo).toHaveBeenCalledTimes(1);
+    expect(mockApp.service!.redo).toHaveBeenCalledTimes(1);
   });
 });
 

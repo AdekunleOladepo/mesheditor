@@ -1,11 +1,46 @@
 :where(:root, :host) {
-  --bg-primary: #0b0e14;
-  --text-primary: #f0f6fc;
-  --accent-color: #2f81f7;
+  --ui-bg-light: #f6f8fa;
+  --ui-bg-dark: #0b0e14;
+  --ui-text-light: #1f2328;
+  --ui-text-dark: #f0f6fc;
+  --ui-accent-light: #0969da;
+  --ui-accent-dark: #2f81f7;
+
+  --bg-primary: var(--ui-bg-light);
+  --text-primary: var(--ui-text-light);
+  --accent-color: var(--ui-accent-light);
+}
+
+@media (prefers-color-scheme: dark) {
+  :where(:root, :host) {
+    --bg-primary: var(--ui-bg-dark);
+    --text-primary: var(--ui-text-dark);
+    --accent-color: var(--ui-accent-dark);
+  }
+}
+
+@supports (color: light-dark(white, black)) {
+  :where(:root, :host) {
+    --bg-primary: light-dark(var(--ui-bg-light), var(--ui-bg-dark));
+    --text-primary: light-dark(var(--ui-text-light), var(--ui-text-dark));
+    --accent-color: light-dark(var(--ui-accent-light), var(--ui-accent-dark));
+  }
+}
+
+:root {
+  color-scheme: light dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
 }
 
 :where(:root, :host, mesh-editor, #app-container) {
-  color-scheme: dark;
+  color-scheme: light dark;
   --bg-dark: color-mix(in srgb, var(--bg-primary) 96%, var(--text-primary));
   --bg-surface: color-mix(in srgb, var(--bg-primary) 92%, var(--text-primary));
   --bg-surface-hover: color-mix(in srgb, var(--bg-primary) 88%, var(--text-primary));
@@ -20,17 +55,27 @@
   --accent-hover: color-mix(in srgb, var(--accent-color) 78%, #ffffff);
   --accent-active: color-mix(in srgb, var(--accent-color) 86%, #000000);
   --accent-text-derived: color-mix(in srgb, var(--accent-color) 86%, var(--text-primary));
-  --success-color: #3fb950;
-  --warning-color: #d29922;
-  --danger-color: #f85149;
+  --success-color: #2da44e;
+  --warning-color: #bf8700;
+  --danger-color: #cf222e;
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
-  --shadow-elevated: 0 12px 32px rgba(0, 0, 0, 0.35), 0 2px 6px rgba(0, 0, 0, 0.25);
+  --shadow-elevated: 0 12px 32px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.1);
   --stackpanel-width: 340px;
   --stackpanel-right: 12px;
   --stackpanel-top: 56px;
   --stackpanel-bottom: 42px;
+}
+
+@supports (color: light-dark(white, black)) {
+  :where(:root, :host, mesh-editor, #app-container) {
+    --success-color: light-dark(#1a7f37, #3fb950);
+    --warning-color: light-dark(#9a6700, #d29922);
+    --danger-color: light-dark(#cf222e, #f85149);
+    --shadow-elevated: 0 12px 32px light-dark(rgba(15, 23, 42, 0.14), rgba(0, 0, 0, 0.35)),
+      0 2px 6px light-dark(rgba(15, 23, 42, 0.08), rgba(0, 0, 0, 0.25));
+  }
 }
 
 * {
@@ -42,7 +87,7 @@
 
 html,
 body {
-  color-scheme: dark;
+  color-scheme: inherit;
   width: 100%;
   height: 100%;
   overflow: hidden;
@@ -109,12 +154,12 @@ input[type="checkbox"]:disabled {
   cursor: not-allowed;
 }
 
-/* Custom Dark Scrollbars for Textareas and Text Inputs */
+/* Custom Scrollbars for Textareas and Text Inputs */
 textarea,
 .tool-textarea,
 .ai-prompt-textarea {
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+  scrollbar-color: color-mix(in srgb, var(--text-primary) 24%, transparent) transparent;
 }
 
 textarea::-webkit-scrollbar,
@@ -133,14 +178,14 @@ textarea::-webkit-scrollbar-track,
 textarea::-webkit-scrollbar-thumb,
 .tool-textarea::-webkit-scrollbar-thumb,
 .ai-prompt-textarea::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.22);
+  background: color-mix(in srgb, var(--text-primary) 24%, transparent);
   border-radius: 3px;
 }
 
 textarea::-webkit-scrollbar-thumb:hover,
 .tool-textarea::-webkit-scrollbar-thumb:hover,
 .ai-prompt-textarea::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.38);
+  background: color-mix(in srgb, var(--text-primary) 38%, transparent);
 }
 
 mesh-editor {
@@ -193,7 +238,7 @@ mesh-editor {
 }
 
 #top-toolbar::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.25);
+  background: color-mix(in srgb, var(--text-primary) 24%, transparent);
   border-radius: 2px;
 }
 
@@ -289,7 +334,7 @@ mesh-editor {
   padding: 0 9px;
   border-radius: 6px;
   border: 1px solid transparent;
-  background: rgba(255, 255, 255, 0.03);
+  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
   color: var(--text-primary);
   font-family: inherit;
   font-size: 12px;
@@ -301,7 +346,7 @@ mesh-editor {
 
 .toolbar-doc-display:hover,
 .toolbar-doc-display:focus-visible {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--bg-hover);
   border-color: var(--border-color);
   outline: none;
 }
@@ -390,7 +435,7 @@ mesh-editor {
   gap: 4px;
   height: 28px;
   padding: 0 7px;
-  background: rgba(255, 255, 255, 0.04);
+  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
   color: var(--text-primary);
   border: 1px solid transparent;
   border-radius: 4px;
@@ -480,6 +525,13 @@ mesh-editor {
   padding: 1px 3px;
   border-radius: 3px;
   border: 1px solid var(--border-color);
+}
+
+.tool-btn.active .btn-badge {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.35);
+  color: #ffffff;
+  opacity: 1;
 }
 
 .btn-icon {
@@ -1268,7 +1320,7 @@ body.layout-dock .dock-toolbar.is-empty,
 }
 
 .dock-hover-info.is-hovering .dock-hover-label {
-  color: #ffffff;
+  color: var(--text-primary);
 }
 
 /* Tools Container: Labeled Chips Grid vs Round Icon Buttons */
@@ -1277,7 +1329,7 @@ body.layout-dock .dock-toolbar.is-empty,
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb, rgba(255, 255, 255, 0.36)) transparent;
+  scrollbar-color: var(--scrollbar-thumb, color-mix(in srgb, var(--text-primary) 28%, transparent)) transparent;
 }
 
 .dock-toolbar.view-labeled .dock-tools-grid {
@@ -2674,7 +2726,7 @@ body.layout-dock #dialog-outliner .dialog-body,
 
 .outliner-chevron:hover {
   color: var(--text-primary);
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--bg-hover);
 }
 
 .outliner-chevron .app-icon {
@@ -2698,11 +2750,11 @@ body.layout-dock #dialog-outliner .dialog-body,
   cursor: pointer;
   border-left: 3px solid transparent;
   transition: background 0.12s ease;
-  background: rgba(255, 255, 255, 0.02);
+  background: color-mix(in srgb, var(--text-primary) 2%, transparent);
 }
 
 .outliner-item:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--bg-hover);
 }
 
 .outliner-item.selected {
@@ -2720,7 +2772,7 @@ body.layout-dock #dialog-outliner .dialog-body,
 }
 
 .outliner-item-submesh:hover {
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--bg-hover);
 }
 
 .outliner-item-submesh.selected {
@@ -2743,7 +2795,7 @@ body.layout-dock #dialog-outliner .dialog-body,
 
 .outliner-item-child {
   padding-left: 26px !important;
-  border-left: 1px dashed rgba(255, 255, 255, 0.15);
+  border-left: 1px dashed var(--border-color);
 }
 
 .outliner-item-left {
@@ -2769,7 +2821,7 @@ body.layout-dock #dialog-outliner .dialog-body,
 .outliner-badge {
   font-size: 9.5px;
   color: var(--text-secondary);
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--bg-surface);
   padding: 1px 4px;
   border-radius: 3px;
   white-space: nowrap;
@@ -2797,11 +2849,11 @@ body.layout-dock #dialog-outliner .dialog-body,
 
 .outliner-btn:hover {
   opacity: 1;
-  background: rgba(255, 255, 255, 0.15);
+  background: var(--bg-hover);
 }
 
 .outliner-header-btn {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--bg-surface);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
@@ -2814,7 +2866,7 @@ body.layout-dock #dialog-outliner .dialog-body,
 }
 
 .outliner-header-btn:hover {
-  background: rgba(255, 255, 255, 0.16);
+  background: var(--bg-surface-hover);
   color: var(--text-primary);
   border-color: var(--border-color);
 }
@@ -4280,9 +4332,10 @@ body.layout-dock #dialog-outliner .dialog-body,
 
 /* Notification Toast */
 #toast {
-  position: absolute;
-  bottom: 50px;
-  right: 20px;
+  position: fixed;
+  inset: auto 20px 50px auto;
+  margin: 0;
+  overflow: visible;
   max-width: min(560px, calc(100vw - 40px));
   background: color-mix(in srgb, var(--bg-dark) 95%, transparent);
   color: var(--text-primary);
@@ -4293,19 +4346,49 @@ body.layout-dock #dialog-outliner .dialog-body,
   font-weight: 500;
   box-shadow: var(--shadow-elevated);
   backdrop-filter: blur(10px);
-  z-index: 1500;
+  z-index: 3500;
   display: flex;
   align-items: center;
   gap: 10px;
   transform: translateY(100px);
   opacity: 0;
-  transition: all 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  transition:
+    transform 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275),
+    opacity 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275),
+    display 0.25s,
+    overlay 0.25s;
+  transition-behavior: allow-discrete;
   pointer-events: none;
 }
 
 #toast.show {
   transform: translateY(0);
   opacity: 1;
+}
+
+@supports selector(:popover-open) {
+  #toast[popover]:not(:popover-open) {
+    display: none;
+  }
+
+  #toast[popover]:popover-open {
+    display: flex;
+    transform: translateY(0);
+    opacity: 1;
+  }
+
+  @starting-style {
+    #toast[popover]:popover-open {
+      transform: translateY(24px);
+      opacity: 0;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #toast {
+    transition: none;
+  }
 }
 
 #toast.show.error {
@@ -4456,8 +4539,8 @@ body.layout-dock #dialog-outliner .dialog-body,
 
 .dropdown-wrapper.open .dropdown-toggle,
 .dropdown-wrapper.active .dropdown-toggle {
-  background: rgba(255, 255, 255, 0.12);
-  color: #fff;
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .dropdown-menu {
@@ -4473,9 +4556,7 @@ body.layout-dock #dialog-outliner .dialog-body,
   -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);
-  box-shadow:
-    0 14px 36px rgba(0, 0, 0, 0.8),
-    0 0 0 1px rgba(255, 255, 255, 0.08);
+  box-shadow: var(--shadow-elevated);
   padding: 5px;
   display: none;
   flex-direction: column;
@@ -4489,7 +4570,7 @@ body.layout-dock #dialog-outliner .dialog-body,
 }
 
 .dropdown-menu::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.2);
+  background: color-mix(in srgb, var(--text-primary) 22%, transparent);
   border-radius: 2px;
 }
 
@@ -4824,7 +4905,7 @@ hr.dropdown-divider {
 .dropdown-divider {
   border: none;
   height: 1px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--border-color);
   margin: 3px 0;
 }
 
@@ -4965,7 +5046,11 @@ progress.loading-spinner:indeterminate {
 .me-startup-loader {
   z-index: 3000;
   background:
-    radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--accent-active) 24%, transparent) 0%, rgba(15, 18, 24, 0.96) 62%),
+    radial-gradient(
+      circle at 50% 42%,
+      color-mix(in srgb, var(--accent-active) 18%, transparent) 0%,
+      color-mix(in srgb, var(--bg-primary) 96%, transparent) 62%
+    ),
     var(--bg-primary);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
@@ -5257,7 +5342,11 @@ progress.loading-spinner:indeterminate {
 /* 2. Babylon Scene Initialization & Model Loading Overlay */
 .me-scene-loader {
   z-index: 45;
-  background: radial-gradient(circle at 50% 50%, rgba(15, 18, 24, 0.78) 0%, rgba(15, 18, 24, 0.42) 100%);
+  background: radial-gradient(
+    circle at 50% 50%,
+    color-mix(in srgb, var(--bg-primary) 78%, transparent) 0%,
+    color-mix(in srgb, var(--bg-primary) 42%, transparent) 100%
+  );
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
 }
@@ -5269,12 +5358,12 @@ progress.loading-spinner:indeterminate {
   gap: 16px;
   padding: 24px 32px;
   border-radius: var(--radius-lg);
-  background: rgba(16, 21, 30, 0.86);
-  border: 1px solid color-mix(in srgb, var(--accent-active) 55%, transparent);
+  background: var(--bg-panel);
+  border: 1px solid color-mix(in srgb, var(--accent-active) 45%, transparent);
   box-shadow:
-    0 20px 50px rgba(0, 0, 0, 0.65),
-    0 0 32px color-mix(in srgb, var(--accent-active) 32%, transparent),
-    inset 0 0 20px color-mix(in srgb, var(--accent-active) 14%, transparent);
+    var(--shadow-elevated),
+    0 0 28px color-mix(in srgb, var(--accent-active) 20%, transparent),
+    inset 0 0 18px color-mix(in srgb, var(--accent-active) 10%, transparent);
 }
 
 .me-icosahedron-stage {
@@ -9074,7 +9163,7 @@ progress.loading-spinner:indeterminate {
    COMMON REUSABLE TOOL GUI STYLES & CONTROLS
    ========================================================================= */
 
-/* Unified Dark Select Styling for ALL tool GUIs and dialogs */
+/* Unified Select Styling for ALL tool GUIs and dialogs */
 .tool-select,
 .form-select,
 .path-extrusion-select,
@@ -9087,7 +9176,7 @@ progress.loading-spinner:indeterminate {
   appearance: none !important;
   -webkit-appearance: none !important;
   -moz-appearance: none !important;
-  color-scheme: dark !important;
+  color-scheme: inherit;
   background-color: var(--bg-surface) !important;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b949e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
   background-repeat: no-repeat !important;
@@ -9095,7 +9184,7 @@ progress.loading-spinner:indeterminate {
   background-size: 12px 12px !important;
   border: 1px solid var(--border-color) !important;
   border-radius: 4px !important;
-  color: var(--text-primary, #f0f6fc) !important;
+  color: var(--text-primary) !important;
   font-size: 11px !important;
   padding: 2px 26px 2px 8px !important;
   line-height: 1.4 !important;
@@ -9114,8 +9203,8 @@ progress.loading-spinner:indeterminate {
 .floating-dialog select:hover,
 .dialog-body select:hover,
 .dialog-body .dg select:hover {
-  background-color: #282e37 !important;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23c9d1d9' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
+  background-color: var(--bg-surface-hover) !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236e7781' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
   background-repeat: no-repeat !important;
   background-position: right 8px center !important;
   background-size: 12px 12px !important;
@@ -9131,12 +9220,12 @@ progress.loading-spinner:indeterminate {
 .floating-dialog select:focus,
 .dialog-body select:focus,
 .dialog-body .dg select:focus {
-  background-color: #1c2128 !important;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2358a6ff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
+  background-color: var(--bg-input) !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%232f81f7' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
   background-repeat: no-repeat !important;
   background-position: right 8px center !important;
   background-size: 12px 12px !important;
-  border-color: var(--accent-color, #58a6ff) !important;
+  border-color: var(--accent-color) !important;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-color) 25%, transparent) !important;
 }
 

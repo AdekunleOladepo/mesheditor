@@ -68,4 +68,8 @@ contextBridge.exposeInMainWorld('meshEditorElectron', {
   setDocumentEdited: (isEdited) => {
     ipcRenderer.send('window:setDocumentEdited', isEdited);
   },
+
+  performEditAction: (action) => {
+    ipcRenderer.send('edit:action', action);
+  },
 });

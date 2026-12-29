@@ -132,11 +132,25 @@ jobs:
       - name: Build web bundle (dist/)
         run: npm run build
 
+      - name: Install zsync for AppImage delta updates (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zsync
+
       - name: Package Electron Desktop App (${{ matrix.platform_name }})
         env:
           # Disable automatic code-signing discovery if no certificates are configured in secrets
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: ${{ matrix.build_cmd }}
+
+      - name: Embed AppImage Update Information & Generate .zsync (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          node scripts/embed-appimage-update-info.js --dir release --owner peer2p --repo mesheditor --zsync
+          APPIMAGE_FILE=$(find release -maxdepth 1 -name "*.AppImage" | head -n 1)
+          echo "Verifying embedded AppImage update information for ${APPIMAGE_FILE}..."
+          "${APPIMAGE_FILE}" --appimage-updateinformation
 
       - name: Upload Desktop Installers (${{ matrix.platform_name }})
         uses: actions/upload-artifact@v4
@@ -147,6 +161,7 @@ jobs:
             release/*.zip
             release/*.exe
             release/*.AppImage
+            release/*.AppImage.zsync
             release/*.deb
           if-no-files-found: error
 
@@ -201,7 +216,7 @@ jobs:
             ### 🖥️ Desktop Applications
             - **macOS (Apple Silicon `arm64`)**: `MeshEditor-*-mac-arm64.dmg` / `.zip`
             - **Windows (`x64` & `arm64`)**: `MeshEditor-*-win-*-nsis.exe` (Installer) / `MeshEditor-*-win-*-portable.exe` (Portable)
-            - **Linux (`x64`)**: `MeshEditor-*-linux-x64.AppImage` / `MeshEditor-*-linux-x64.deb`
+            - **Linux (`x64`)**: `MeshEditor-*-x86_64.AppImage` (+ `.zsync` for AppImageUpdate) / `MeshEditor-*-linux-x64.deb`
 
             ### 🌐 Web & NPM Library
             - **Official NPM Registry**: `npm install mesheditor` (or `npm install mesheditor@${{ steps.release_meta.outputs.tag }}`)
@@ -372,7 +387,7 @@ jobs:
             butler push "${MAC_ARM64}" "${ITCH_TARGET}:osx-arm64" --userversion "${VERSION}"
           fi
 
-          LINUX_APPIMAGE=$(find artifacts-itch/desktop -name "*-linux-*.AppImage" | head -n 1 || true)
+          LINUX_APPIMAGE=$(find artifacts-itch/desktop -name "*.AppImage" | head -n 1 || true)
           if [ -n "${LINUX_APPIMAGE}" ]; then
             mkdir -p staging-linux
             cp "${LINUX_APPIMAGE}" staging-linux/
@@ -487,7 +502,7 @@ jobs:
           fi
 
           # 4. Linux AppImage Build
-          LINUX_APPIMAGE=$(find artifacts-gamejolt/desktop -name "*-linux-*.AppImage" | head -n 1 || true)
+          LINUX_APPIMAGE=$(find artifacts-gamejolt/desktop -name "*.AppImage" | head -n 1 || true)
           if [ -n "${LINUX_APPIMAGE}" ]; then
             echo "Pushing Linux AppImage build (${LINUX_APPIMAGE}) to Game Jolt..."
             gjpush -g "${GAME_ID}" -p "${PACKAGE_ID}" -r "${VERSION}" "${LINUX_APPIMAGE}"

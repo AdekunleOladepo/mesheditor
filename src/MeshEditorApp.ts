@@ -25,6 +25,7 @@ import { TooltipManager } from './utils/TooltipManager';
 import { renderEditorIcons } from './utils/editorIcons';
 import {
   AIAgentUIService,
+  DARK_THEME_DEFAULTS,
   DEFAULT_MESH_EDITOR_SETTINGS,
   EmbeddedTextureUIService,
   AIUsageDashboardModalService,
@@ -34,9 +35,11 @@ import {
   HelpModalService,
   InputAndFileService,
   InspectorGuiService,
+  LIGHT_THEME_DEFAULTS,
   MCPRelayService,
   MeshEditorAppHost,
   MeshEditorSettings,
+  MeshEditorThemeMode,
   MeshEditorUITheme,
   ModelingPanelUIService,
   OpenCodeEditorModalOptions,
@@ -65,7 +68,15 @@ import { PathExtrusionUIService } from './pathExtrusion/PathExtrusionUIService';
 import { MiniCadUIService } from './minicad/MiniCadUIService';
 import { ViewportOrientationGizmo } from './components/ViewportOrientationGizmo';
 
-export { DEFAULT_MESH_EDITOR_SETTINGS, MeshEditorSettings, MeshEditorUITheme, SETTINGS_STORAGE_KEY };
+export {
+  DARK_THEME_DEFAULTS,
+  DEFAULT_MESH_EDITOR_SETTINGS,
+  LIGHT_THEME_DEFAULTS,
+  MeshEditorSettings,
+  MeshEditorThemeMode,
+  MeshEditorUITheme,
+  SETTINGS_STORAGE_KEY,
+};
 
 export type LayoutMode = 'floating' | 'stackpanel' | 'dock';
 
@@ -751,6 +762,7 @@ export class MeshEditorApp {
     this.toolsMenu.dispose();
     this.recentFiles.dispose();
     this.helpModals.dispose();
+    this.settingsUI.dispose();
     this.orientationGizmo?.dispose();
     this.orientationGizmo = null;
     this.tooltipManager?.dispose();
@@ -1558,8 +1570,25 @@ export class MeshEditorApp {
   /**
    * Returns the active UI theme colors.
    */
-  public getUITheme(): Required<MeshEditorUITheme> {
+  public getUITheme(): { background: string; text: string; accent: string; accentText: string } {
     return this.settingsUI.getUITheme();
+  }
+
+  /**
+   * Returns the active UI color scheme mode ('system' | 'light' | 'dark').
+   */
+  public getUIThemeMode(): MeshEditorThemeMode {
+    return this.settingsUI.getUIThemeMode();
+  }
+
+  /**
+   * Sets the UI color scheme mode ('system' | 'light' | 'dark').
+   */
+  public setUIThemeMode(
+    mode: MeshEditorThemeMode,
+    options: { persist?: boolean; updateViewport?: boolean } = {}
+  ): void {
+    this.settingsUI.setUIThemeMode(mode, options);
   }
 
   /**
@@ -2274,6 +2303,31 @@ export class MeshEditorApp {
     renderEditorIcons(this.toastCopyBtn);
   }
 
+  private openToastPopover(): void {
+    const el = this.toastElement as (HTMLElement & { showPopover?: () => void; hidePopover?: () => void }) | null;
+    if (!el || typeof el.showPopover !== 'function') return;
+    try {
+      if (el.matches?.(':popover-open')) {
+        el.hidePopover?.();
+      }
+      el.showPopover();
+    } catch {
+      // Ignore when element is detached or Popover API is unavailable
+    }
+  }
+
+  private closeToastPopover(): void {
+    const el = this.toastElement as (HTMLElement & { hidePopover?: () => void }) | null;
+    if (!el || typeof el.hidePopover !== 'function') return;
+    try {
+      if (el.matches?.(':popover-open')) {
+        el.hidePopover();
+      }
+    } catch {
+      // Ignore when already closed or Popover API is unavailable
+    }
+  }
+
   private scheduleToastHide(durationMs: number): void {
     if (this.toastTimerId) {
       clearTimeout(this.toastTimerId);
@@ -2282,6 +2336,7 @@ export class MeshEditorApp {
       this.toastTimerId = null;
       if (this.isToastHovered && this.lastToastType === 'error') return;
       this.toastElement?.classList.remove('show');
+      this.closeToastPopover();
     }, durationMs);
   }
 
@@ -2296,6 +2351,7 @@ export class MeshEditorApp {
     }
     this.isToastHovered = false;
     this.toastElement?.classList.remove('show');
+    this.closeToastPopover();
   }
 
   public showToast(message: string, type: 'info' | 'success' | 'warning' | 'error' = 'info'): void {
@@ -2307,6 +2363,7 @@ export class MeshEditorApp {
     this.toastElement.className = `show ${type}`;
     this.toastElement.setAttribute('role', type === 'error' ? 'alert' : 'status');
     this.toastElement.setAttribute('aria-live', type === 'error' ? 'assertive' : 'polite');
+    this.openToastPopover();
 
     const isError = type === 'error';
     if (this.toastActions) {

@@ -1,7 +1,10 @@
 export type { AppLayoutMode, MeshEditorAppHost } from './MeshEditorAppHost';
 export {
+  DARK_THEME_DEFAULTS,
   DEFAULT_MESH_EDITOR_SETTINGS,
+  LIGHT_THEME_DEFAULTS,
   MeshEditorSettings,
+  MeshEditorThemeMode,
   MeshEditorUITheme,
   SETTINGS_STORAGE_KEY,
   SettingsUIService,

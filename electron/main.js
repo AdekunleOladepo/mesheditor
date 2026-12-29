@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, Menu, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, shell, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -739,36 +739,42 @@ function createApplicationMenu() {
           click: () => sendMenuCommand('edit:redo'),
         },
         { type: 'separator' },
+        { role: 'cut' },
         {
-          label: 'Copy Mesh',
+          label: 'Copy',
           accelerator: 'CmdOrCtrl+C',
           click: () => sendMenuCommand('edit:copy'),
         },
         {
-          label: 'Paste Mesh',
+          label: 'Paste',
           accelerator: 'CmdOrCtrl+V',
           click: () => sendMenuCommand('edit:paste'),
         },
+        { role: 'selectAll' },
+        { type: 'separator' },
         {
           label: 'Duplicate Mesh',
           accelerator: 'CmdOrCtrl+D',
+          registerAccelerator: false,
           click: () => sendMenuCommand('edit:duplicate'),
         },
-        { type: 'separator' },
         {
           label: 'Group Selected',
           accelerator: 'CmdOrCtrl+G',
+          registerAccelerator: false,
           click: () => sendMenuCommand('edit:group'),
         },
         {
           label: 'Ungroup Selected',
           accelerator: 'CmdOrCtrl+Shift+G',
+          registerAccelerator: false,
           click: () => sendMenuCommand('edit:ungroup'),
         },
         { type: 'separator' },
         {
           label: 'Delete Selected',
           accelerator: 'Delete',
+          registerAccelerator: false,
           click: () => sendMenuCommand('edit:delete'),
         },
       ],
@@ -779,11 +785,11 @@ function createApplicationMenu() {
         {
           label: 'Center Selection',
           accelerator: 'F',
+          registerAccelerator: false,
           click: () => sendMenuCommand('view:focus'),
         },
         {
           label: 'Toggle Ground Grid',
-          accelerator: 'CmdOrCtrl+Shift+G',
           click: () => sendMenuCommand('view:toggle-grid'),
         },
         { type: 'separator' },
@@ -859,7 +865,7 @@ function createWindow(filePathsToOpen = null, options = {}) {
     minHeight: 640,
     title: 'Mesh Editor',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
-    backgroundColor: '#0f1218',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0b0e14' : '#f6f8fa',
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -920,6 +926,31 @@ function createWindow(filePathsToOpen = null, options = {}) {
     });
   }
 
+  // Native right-click context menu for editable form fields and text selections
+  win.webContents.on('context-menu', (_event, params) => {
+    const hasSelection = Boolean(params.selectionText && params.selectionText.trim().length > 0);
+    if (!params.isEditable && !hasSelection) return;
+
+    const menuItems = [];
+    if (params.isEditable) {
+      menuItems.push(
+        { role: 'undo', enabled: params.editFlags.canUndo },
+        { role: 'redo', enabled: params.editFlags.canRedo },
+        { type: 'separator' },
+        { role: 'cut', enabled: params.editFlags.canCut },
+        { role: 'copy', enabled: params.editFlags.canCopy },
+        { role: 'paste', enabled: params.editFlags.canPaste },
+        { role: 'selectAll', enabled: params.editFlags.canSelectAll }
+      );
+    } else if (hasSelection) {
+      menuItems.push({ role: 'copy', enabled: params.editFlags.canCopy });
+    }
+
+    if (menuItems.length > 0) {
+      Menu.buildFromTemplate(menuItems).popup({ window: win });
+    }
+  });
+
   // Open external links (e.g. ChatGPT/Codex OAuth sign-in, docs, GitHub) in the user's system browser
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) {
@@ -950,6 +981,37 @@ function createWindow(filePathsToOpen = null, options = {}) {
 }
 
 // IPC Handlers
+ipcMain.on('edit:action', (event, action) => {
+  const wc = event.sender;
+  if (!wc || wc.isDestroyed()) return;
+  switch (action) {
+    case 'undo':
+      wc.undo();
+      break;
+    case 'redo':
+      wc.redo();
+      break;
+    case 'cut':
+      wc.cut();
+      break;
+    case 'copy':
+      wc.copy();
+      break;
+    case 'paste':
+      wc.paste();
+      break;
+    case 'pasteAndMatchStyle':
+      wc.pasteAndMatchStyle();
+      break;
+    case 'delete':
+      wc.delete();
+      break;
+    case 'selectAll':
+      wc.selectAll();
+      break;
+  }
+});
+
 ipcMain.on('app:ready', (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (win && !win.isDestroyed()) {

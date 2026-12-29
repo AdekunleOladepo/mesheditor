@@ -1836,6 +1836,7 @@ describe('MeshEditorApp, PluginManager & HostAppAdapter Integration Tests', () =
     });
 
     const initialClearColor = app.service.scene.clearColor.toHexString();
+    const modeSelect = container.querySelector('#settingUIThemeMode') as HTMLSelectElement;
     const bgInput = container.querySelector('#settingUIBackgroundColor') as HTMLInputElement;
     const bgHex = container.querySelector('#settingUIBackgroundColorHex') as HTMLElement;
     const textInput = container.querySelector('#settingUITextColor') as HTMLInputElement;
@@ -1845,15 +1846,33 @@ describe('MeshEditorApp, PluginManager & HostAppAdapter Integration Tests', () =
     const accentTextInput = container.querySelector('#settingUIAccentTextColor') as HTMLInputElement;
     const accentTextHex = container.querySelector('#settingUIAccentTextColorHex') as HTMLElement;
 
-    expect(bgInput.value.toLowerCase()).toBe('#0b0e14');
-    expect(textInput.value.toLowerCase()).toBe('#f0f6fc');
-    expect(accentInput.value.toLowerCase()).toBe('#2f81f7');
+    expect(modeSelect.value).toBe('system');
+    expect(bgInput.value.toLowerCase()).toBe('#f6f8fa');
+    expect(textInput.value.toLowerCase()).toBe('#1f2328');
+    expect(accentInput.value.toLowerCase()).toBe('#0969da');
     expect(accentTextHex.textContent).toBe('AUTO');
-    // Default theme does not stamp inline overrides so host CSS custom properties work out of the box
+    // Default system theme does not stamp inline overrides so CSS light-dark() / host CSS custom properties work out of the box
     expect(app.rootContainer.style.getPropertyValue('--bg-primary')).toBe('');
     expect(app.rootContainer.style.getPropertyValue('--text-primary')).toBe('');
     expect(app.rootContainer.style.getPropertyValue('--accent-color')).toBe('');
     expect(app.rootContainer.style.getPropertyValue('--accent-text')).toBe('');
+
+    // Explicit Dark mode via Settings selector switches default UI & viewport colors
+    modeSelect.value = 'dark';
+    modeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(app.getUIThemeMode()).toBe('dark');
+    expect(app.getUITheme().background).toBe('#0b0e14');
+    expect(app.getUITheme().text).toBe('#f0f6fc');
+    expect(app.getUITheme().accent).toBe('#2f81f7');
+    expect(app.rootContainer.style.getPropertyValue('color-scheme')).toBe('dark');
+    expect(app.service.sceneParams.clearColor).toBe('#141820');
+
+    // Switch back to system (light default in headless test environment)
+    modeSelect.value = 'system';
+    modeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(app.getUIThemeMode()).toBe('system');
+    expect(app.getUITheme().background).toBe('#f6f8fa');
+    expect(app.service.sceneParams.clearColor).toBe('#e4e9f0');
 
     // Change UI theme colors (including light background + dark text + custom accent text) via Settings inputs
     bgInput.value = '#e5e7eb';
@@ -1941,9 +1960,10 @@ describe('MeshEditorApp, PluginManager & HostAppAdapter Integration Tests', () =
     // Reset Defaults in Settings restores defaults and removes inline CSS overrides
     const btnReset = container.querySelector('#btnResetSettings') as HTMLButtonElement;
     btnReset.click();
-    expect(app.getUITheme().background).toBe('#0b0e14');
-    expect(app.getUITheme().text).toBe('#f0f6fc');
-    expect(app.getUITheme().accent).toBe('#2f81f7');
+    expect(app.getUIThemeMode()).toBe('system');
+    expect(app.getUITheme().background).toBe('#f6f8fa');
+    expect(app.getUITheme().text).toBe('#1f2328');
+    expect(app.getUITheme().accent).toBe('#0969da');
     expect(accentTextHex.textContent).toBe('AUTO');
     expect(app.rootContainer.style.getPropertyValue('--bg-primary')).toBe('');
     expect(app.rootContainer.style.getPropertyValue('--text-primary')).toBe('');
@@ -1964,8 +1984,8 @@ describe('MeshEditorApp, PluginManager & HostAppAdapter Integration Tests', () =
     const solidBadge = container.querySelector('#settingSceneBgSolidBadge') as HTMLElement;
 
     expect(modeSelect.value).toBe('solid');
-    expect(primaryInput.value.toLowerCase()).toBe('#141820');
-    expect(secondaryInput.value.toLowerCase()).toBe('#263248');
+    expect(primaryInput.value.toLowerCase()).toBe('#e4e9f0');
+    expect(secondaryInput.value.toLowerCase()).toBe('#cdd6e3');
     expect(solidBadge.hidden).toBe(false);
     expect(app.service.backgroundGradientLayer).toBeNull();
 
@@ -2018,12 +2038,12 @@ describe('MeshEditorApp, PluginManager & HostAppAdapter Integration Tests', () =
       wc.remove();
     }
 
-    // Reset Defaults restores solid #141820 and disposes gradient layer
+    // Reset Defaults restores solid #e4e9f0 (light system default) and disposes gradient layer
     const btnReset = container.querySelector('#btnResetSettings') as HTMLButtonElement;
     btnReset.click();
     expect(app.service.sceneParams.sceneBackgroundMode).toBe('solid');
-    expect(app.service.sceneParams.clearColor).toBe('#141820');
-    expect(app.service.sceneParams.clearColorSecondary).toBe('#263248');
+    expect(app.service.sceneParams.clearColor).toBe('#e4e9f0');
+    expect(app.service.sceneParams.clearColorSecondary).toBe('#cdd6e3');
     expect(app.service.backgroundGradientLayer).toBeNull();
     expect(solidBadge.hidden).toBe(false);
   });

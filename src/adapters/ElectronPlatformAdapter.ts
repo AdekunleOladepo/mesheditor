@@ -96,8 +96,78 @@ export class ElectronPlatformAdapter implements MeshEditorPlatformAdapter {
       this.bridge?.setDocumentEdited?.(canUndo);
     };
 
+    const getDeepActiveElement = (): HTMLElement | null => {
+      if (typeof document === 'undefined') return null;
+      let active: Element | null = document.activeElement;
+      while (active && (active as HTMLElement).shadowRoot?.activeElement) {
+        active = (active as HTMLElement).shadowRoot!.activeElement;
+      }
+      return active instanceof HTMLElement ? active : null;
+    };
+
+    const NON_TEXT_INPUT_TYPES = new Set([
+      'button',
+      'checkbox',
+      'color',
+      'file',
+      'hidden',
+      'image',
+      'radio',
+      'range',
+      'reset',
+      'submit',
+    ]);
+
+    const isTextEditableElement = (el: HTMLElement | null): boolean => {
+      if (!el) return false;
+      if (el.tagName === 'TEXTAREA') return true;
+      if (el.tagName === 'INPUT') {
+        const inputType = ((el as HTMLInputElement).type || 'text').toLowerCase();
+        return !NON_TEXT_INPUT_TYPES.has(inputType);
+      }
+      if (el.isContentEditable || el.getAttribute('contenteditable') === 'true') return true;
+      if (el.closest?.('[contenteditable="true"], .cm-content')) return true;
+      return false;
+    };
+
+    const isFormControlElement = (el: HTMLElement | null): boolean => {
+      if (!el) return false;
+      return (
+        isTextEditableElement(el) ||
+        el.tagName === 'INPUT' ||
+        el.tagName === 'SELECT' ||
+        el.tagName === 'TEXTAREA'
+      );
+    };
+
+    const hasSelectedText = (): boolean => {
+      if (typeof window === 'undefined' || typeof window.getSelection !== 'function') return false;
+      const sel = window.getSelection();
+      return Boolean(sel && !sel.isCollapsed && sel.toString().length > 0);
+    };
+
+    const isAnyModalOpen = (): boolean => {
+      if (typeof document === 'undefined') return false;
+      if (
+        document.querySelector(
+          'dialog[open], .modal-overlay.active, #exportModal.active, #optimizeActionModal.active, #aboutModal.active, #promptHelpModal.active, #toolHelpModal.active, #assetModal.active, #newSceneConfirmModal.active'
+        )
+      ) {
+        return true;
+      }
+      const heightmapModal = document.getElementById('heightmapPaintModal');
+      if (heightmapModal && heightmapModal.style.display !== 'none' && heightmapModal.style.display !== '') {
+        return true;
+      }
+      return false;
+    };
+
     // Listen to native OS Menu Bar commands (macOS / Windows / Linux)
     this.unsubscribeMenu = this.bridge.onMenuCommand(async (command: string) => {
+      const activeEl = getDeepActiveElement();
+      const inTextInput = isTextEditableElement(activeEl);
+      const modalOpen = isAnyModalOpen();
+
       switch (command) {
         case 'file:new':
           await app.newScene();
@@ -116,31 +186,57 @@ export class ElectronPlatformAdapter implements MeshEditorPlatformAdapter {
           await this.triggerQuickLook(app);
           break;
         case 'edit:undo':
-          app.service.undo();
+          if (inTextInput) {
+            this.bridge?.performEditAction?.('undo');
+          } else if (!modalOpen) {
+            app.service.undo();
+          }
           break;
         case 'edit:redo':
-          app.service.redo();
+          if (inTextInput) {
+            this.bridge?.performEditAction?.('redo');
+          } else if (!modalOpen) {
+            app.service.redo();
+          }
           break;
         case 'edit:copy':
-          app.service.copySelected();
+          if (inTextInput || hasSelectedText()) {
+            this.bridge?.performEditAction?.('copy');
+          } else if (!modalOpen) {
+            app.service.copySelected();
+          }
           break;
         case 'edit:paste':
-          app.service.pasteAtCursor();
+          if (inTextInput) {
+            this.bridge?.performEditAction?.('paste');
+          } else if (!modalOpen) {
+            app.service.pasteAtCursor();
+          }
           break;
         case 'edit:duplicate':
-          app.service.duplicateSelectedMesh();
+          if (!inTextInput && !modalOpen) {
+            app.service.duplicateSelectedMesh();
+          }
           break;
         case 'edit:delete':
-          app.service.deleteSelected();
+          if (!isFormControlElement(activeEl) && !modalOpen) {
+            app.service.deleteSelected();
+          }
           break;
         case 'edit:group':
-          app.service.groupSelected();
+          if (!inTextInput && !modalOpen) {
+            app.service.groupSelected();
+          }
           break;
         case 'edit:ungroup':
-          app.service.ungroupSelected();
+          if (!inTextInput && !modalOpen) {
+            app.service.ungroupSelected();
+          }
           break;
         case 'view:focus':
-          app.service.focusOnSelected();
+          if (!isFormControlElement(activeEl) && !modalOpen) {
+            app.service.focusOnSelected();
+          }
           break;
         case 'view:toggle-grid':
           app.service.setGridVisible(!app.service.sceneParams.grid);

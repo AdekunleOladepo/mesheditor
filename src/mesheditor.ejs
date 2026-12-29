@@ -3,6 +3,20 @@
   <head>
     <meta http-equiv="Content-Type" content="text/html" charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        var rawSettings = localStorage.getItem('mesheditor_settings');
+        if (rawSettings) {
+          var parsedSettings = JSON.parse(rawSettings);
+          var mode = parsedSettings && parsedSettings.uiThemeMode;
+          if (mode === 'light' || mode === 'dark') {
+            var metaScheme = document.querySelector('meta[name="color-scheme"]');
+            if (metaScheme) metaScheme.setAttribute('content', mode);
+          }
+        }
+      } catch (_e) {}
+    </script>
     <title>Mesh Editor</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233b82f6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z'/%3E%3Cpolyline points='3.27 6.96 12 12.01 20.73 6.96'/%3E%3Cline x1='12' y1='22.08' x2='12' y2='12'/%3E%3C/svg%3E" />
     <link rel="stylesheet" href="./mesheditor.css" />
@@ -1388,8 +1402,8 @@
                     <span class="setting-desc">Solid background color, or top / center color when a gradient is active</span>
                   </div>
                   <div class="setting-color-control">
-                    <span class="setting-color-hex" id="settingSceneBgColorHex">#141820</span>
-                    <input type="color" id="settingSceneBgColor" class="setting-color-input" value="#141820" />
+                    <span class="setting-color-hex" id="settingSceneBgColorHex">#E4E9F0</span>
+                    <input type="color" id="settingSceneBgColor" class="setting-color-input" value="#e4e9f0" />
                   </div>
                 </div>
 
@@ -1400,8 +1414,8 @@
                   </div>
                   <div class="setting-color-control">
                     <span class="setting-color-badge" id="settingSceneBgSolidBadge">Solid</span>
-                    <span class="setting-color-hex" id="settingSceneBgColorSecondaryHex">#263248</span>
-                    <input type="color" id="settingSceneBgColorSecondary" class="setting-color-input" value="#263248" />
+                    <span class="setting-color-hex" id="settingSceneBgColorSecondaryHex">#CDD6E3</span>
+                    <input type="color" id="settingSceneBgColorSecondary" class="setting-color-input" value="#cdd6e3" />
                   </div>
                 </div>
               </div>
@@ -1409,14 +1423,30 @@
               <div class="settings-section">
                 <h4 class="settings-section-title"><i class="app-icon" data-lucide="paintbrush"></i> UI Theme</h4>
 
+                <div class="setting-item">
+                  <div class="setting-header">
+                    <div class="setting-info">
+                      <label class="setting-label" for="settingUIThemeMode">Color Scheme</label>
+                      <span class="setting-desc">Follow your operating system appearance (light by default) or choose Light / Dark explicitly</span>
+                    </div>
+                    <div class="setting-value-group">
+                      <select id="settingUIThemeMode" class="tool-select" aria-label="UI Color Scheme" style="min-width: 150px;">
+                        <option value="system" selected>System (Auto)</option>
+                        <option value="light">Light</option>
+                        <option value="dark">Dark</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
                 <div class="setting-item setting-item-color">
                   <div class="setting-info">
                     <label class="setting-label" for="settingUIBackgroundColor">UI Background Color</label>
                     <span class="setting-desc">Base background for toolbars, panels, and dialogs (surfaces are derived automatically; 3D canvas unaffected)</span>
                   </div>
                   <div class="setting-color-control">
-                    <span class="setting-color-hex" id="settingUIBackgroundColorHex">#0B0E14</span>
-                    <input type="color" id="settingUIBackgroundColor" class="setting-color-input" value="#0b0e14" />
+                    <span class="setting-color-hex" id="settingUIBackgroundColorHex">#F6F8FA</span>
+                    <input type="color" id="settingUIBackgroundColor" class="setting-color-input" value="#f6f8fa" />
                   </div>
                 </div>
 
@@ -1426,8 +1456,8 @@
                     <span class="setting-desc">Primary text color for labels, menus, and panels (secondary text and borders are derived automatically)</span>
                   </div>
                   <div class="setting-color-control">
-                    <span class="setting-color-hex" id="settingUITextColorHex">#F0F6FC</span>
-                    <input type="color" id="settingUITextColor" class="setting-color-input" value="#f0f6fc" />
+                    <span class="setting-color-hex" id="settingUITextColorHex">#1F2328</span>
+                    <input type="color" id="settingUITextColor" class="setting-color-input" value="#1f2328" />
                   </div>
                 </div>
 
@@ -1437,8 +1467,8 @@
                     <span class="setting-desc">Primary accent for active buttons, highlights, focus rings, and interactive states</span>
                   </div>
                   <div class="setting-color-control">
-                    <span class="setting-color-hex" id="settingUIAccentColorHex">#2F81F7</span>
-                    <input type="color" id="settingUIAccentColor" class="setting-color-input" value="#2f81f7" />
+                    <span class="setting-color-hex" id="settingUIAccentColorHex">#0969DA</span>
+                    <input type="color" id="settingUIAccentColor" class="setting-color-input" value="#0969da" />
                   </div>
                 </div>
 
@@ -3094,7 +3124,7 @@
       </dialog>
 
       <!-- Toast Notification -->
-      <div id="toast" role="status" aria-live="polite">
+      <div id="toast" popover="manual" role="status" aria-live="polite">
         <span id="toastIcon"><i class="app-icon" data-lucide="info"></i></span>
         <span id="toastText">Message</span>
         <div id="toastActions" class="toast-actions" style="display: none">
@@ -3112,6 +3142,8 @@
             type="button"
             id="btnToastClose"
             class="toast-action-btn toast-close-btn"
+            popovertarget="toast"
+            popovertargetaction="hide"
             title="Dismiss notification"
             aria-label="Dismiss notification"
           >
