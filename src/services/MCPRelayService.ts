@@ -1,95 +1,100 @@
 import type { MeshEditorAppHost } from './MeshEditorAppHost';
 
-/**
- * Live MCP Relay client that connects an open Mesh Editor session (browser or Electron)
- * to the Local AI Bridge (`/api/mcp/relay/*`) via Server-Sent Events (SSE).
- *
- * When connected, external MCP clients (Antigravity, Claude Desktop, Cursor) running
- * `scripts/mesheditor-mcp-server.js` can inspect the scene, execute any registered
- * Mesh Editor tool live in the viewport, and capture viewport screenshots in real time.
- */
+type RelayConfig = { url: string; token: string };
+
+const RELAY_CONFIG_KEY = 'mesheditor_remote_mcp';
+
 export class MCPRelayService {
   private readonly app: MeshEditorAppHost;
-  private eventSource: EventSource | null = null;
   private bridgeBaseUrl: string | null = null;
   private clientId: string;
   private connected = false;
   private disposed = false;
+  private streamController: AbortController | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectDelayMs = 4000;
+  private config: RelayConfig = { url: '', token: '' };
 
   constructor(app: MeshEditorAppHost) {
     this.app = app;
     this.clientId = `mesheditor-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
   }
 
-  public isConnected(): boolean {
-    return this.connected;
-  }
+  public isConnected(): boolean { return this.connected; }
+  public getBridgeBaseUrl(): string | null { return this.bridgeBaseUrl; }
 
-  public getBridgeBaseUrl(): string | null {
-    return this.bridgeBaseUrl;
-  }
-
-  /**
-   * Starts probing for the local MCP Bridge and opens an SSE session once reachable.
-   * Safe to call in all environments (silently stays dormant if no local bridge exists).
-   */
   public start(): void {
-    if (this.disposed) return;
-    if (typeof window === 'undefined' || typeof EventSource === 'undefined') return;
+    if (this.disposed || typeof window === 'undefined') return;
+    this.readConfig();
+    window.addEventListener('mesheditor:remote-mcp-config', this.onConfigChanged as EventListener);
     void this.tryConnect();
   }
 
   public dispose(): void {
     this.disposed = true;
     this.connected = false;
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('mesheditor:remote-mcp-config', this.onConfigChanged as EventListener);
     }
-    if (this.eventSource) {
-      try {
-        this.eventSource.close();
-      } catch {
-        // ignore
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    this.streamController?.abort();
+    this.streamController = null;
+  }
+
+  private onConfigChanged = (event: CustomEvent<RelayConfig>): void => {
+    this.config = {
+      url: String(event.detail?.url || '').trim().replace(/\/+$/, ''),
+      token: String(event.detail?.token || '').trim(),
+    };
+    this.stopStream();
+    this.reconnectDelayMs = 1000;
+    void this.tryConnect();
+  };
+
+  private readConfig(): void {
+    try {
+      const raw = window.localStorage.getItem(RELAY_CONFIG_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        this.config = {
+          url: String(parsed?.url || '').trim().replace(/\/+$/, ''),
+          token: String(parsed?.token || '').trim(),
+        };
       }
-      this.eventSource = null;
-    }
+    } catch { /* ignore invalid saved settings */ }
   }
 
   private getCandidateBaseUrls(): string[] {
+    if (this.config.url) return [this.config.url];
     const urls: string[] = [];
-    if (typeof window !== 'undefined' && window.location?.origin && /^https?:/i.test(window.location.origin)) {
-      const isLocal = /localhost|127\.0\.0\.1/i.test(window.location.hostname);
-      if (isLocal) {
-        urls.push(window.location.origin);
-      }
+    if (window.location?.origin && /^https?:/i.test(window.location.origin) &&
+        /localhost|127\.0\.0\.1/i.test(window.location.hostname)) {
+      urls.push(window.location.origin);
     }
-    const standalone = 'http://localhost:8787';
-    if (!urls.includes(standalone)) {
-      urls.push(standalone);
-    }
-    return urls;
+    urls.push('http://localhost:8787');
+    return Array.from(new Set(urls));
+  }
+
+  private headers(extra: Record<string, string> = {}): Record<string, string> {
+    return {
+      Accept: 'application/json',
+      ...(this.config.token ? { Authorization: `Bearer ${this.config.token}` } : {}),
+      ...extra,
+    };
   }
 
   private async probeBridge(): Promise<string | null> {
     for (const base of this.getCandidateBaseUrls()) {
       try {
-        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timer = controller ? setTimeout(() => controller.abort(), 1500) : null;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
         const res = await fetch(`${base}/api/mcp/status`, {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
-          signal: controller?.signal,
+          method: 'GET', headers: this.headers(), signal: controller.signal,
         });
-        if (timer) clearTimeout(timer);
-        if (res.ok) {
-          return base;
-        }
-      } catch {
-        // Bridge not listening at this base URL
-      }
+        clearTimeout(timer);
+        if (res.ok) return base;
+      } catch { /* try next candidate */ }
     }
     return null;
   }
@@ -103,43 +108,73 @@ export class MCPRelayService {
     this.reconnectDelayMs = Math.min(this.reconnectDelayMs * 1.5, 30000);
   }
 
-  private async tryConnect(): Promise<void> {
-    if (this.disposed || this.eventSource) return;
+  private stopStream(): void {
+    this.connected = false;
+    this.streamController?.abort();
+    this.streamController = null;
+    this.bridgeBaseUrl = null;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+  }
 
+  private async tryConnect(): Promise<void> {
+    if (this.disposed || this.streamController) return;
     const base = await this.probeBridge();
     if (!base || this.disposed) {
       this.scheduleReconnect();
       return;
     }
-
     this.bridgeBaseUrl = base;
     this.reconnectDelayMs = 4000;
+    const controller = new AbortController();
+    this.streamController = controller;
+    try {
+      const response = await fetch(
+        `${base}/api/mcp/relay/events?clientId=${encodeURIComponent(this.clientId)}`,
+        { method: 'GET', headers: { ...this.headers(), Accept: 'text/event-stream' }, signal: controller.signal }
+      );
+      if (!response.ok || !response.body) {
+        throw new Error(`Relay stream failed (${response.status}).`);
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      while (!this.disposed && !controller.signal.aborted) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+        let boundary: number;
+        while ((boundary = buffer.indexOf('\n\n')) >= 0) {
+          const block = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          this.handleSseBlock(block);
+        }
+      }
+      if (!this.disposed && !controller.signal.aborted) throw new Error('Relay stream closed.');
+    } catch {
+      // Abort is expected when settings change or the app is disposed.
+    } finally {
+      if (this.streamController === controller) {
+        this.streamController = null;
+        this.connected = false;
+        this.scheduleReconnect();
+      }
+    }
+  }
 
-    const url = `${base}/api/mcp/relay/events?clientId=${encodeURIComponent(this.clientId)}`;
-    const es = new EventSource(url);
-    this.eventSource = es;
-
-    es.addEventListener('connected', () => {
+  private handleSseBlock(block: string): void {
+    let eventName = 'message';
+    const data: string[] = [];
+    for (const line of block.split('\n')) {
+      if (line.startsWith('event:')) eventName = line.slice(6).trim();
+      else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
+    }
+    if (eventName === 'connected') {
       this.connected = true;
       void this.registerTools();
-    });
-
-    es.addEventListener('command', (ev: MessageEvent) => {
-      void this.handleCommandEvent(ev);
-    });
-
-    es.onerror = () => {
-      this.connected = false;
-      try {
-        es.close();
-      } catch {
-        // ignore
-      }
-      if (this.eventSource === es) {
-        this.eventSource = null;
-      }
-      this.scheduleReconnect();
-    };
+    } else if (eventName === 'command') {
+      void this.handleCommandEvent({ data: data.join('\n') } as MessageEvent);
+    }
   }
 
   private async registerTools(): Promise<void> {
@@ -152,99 +187,64 @@ export class MCPRelayService {
         description: t?.function?.description || '',
         inputSchema: t?.function?.parameters || { type: 'object', properties: {} },
       })).filter((t: any) => Boolean(t.name));
-
       await fetch(`${this.bridgeBaseUrl}/api/mcp/relay/register`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.headers({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           clientId: this.clientId,
           title: typeof document !== 'undefined' ? document.title || 'Mesh Editor' : 'Mesh Editor',
           tools,
         }),
       });
-    } catch {
-      // Non-fatal; will re-register on reconnect
-    }
+    } catch { /* re-register after reconnect */ }
   }
 
   private async handleCommandEvent(ev: MessageEvent): Promise<void> {
     let payload: { requestId?: string; command?: string; args?: any };
-    try {
-      payload = JSON.parse(ev.data || '{}');
-    } catch {
-      return;
-    }
-
+    try { payload = JSON.parse(ev.data || '{}'); } catch { return; }
     const requestId = payload?.requestId;
     const command = String(payload?.command || '').trim();
     const args = payload?.args || {};
     if (!requestId || !command) return;
-
     try {
       const result = await this.executeRelayCommand(command, args);
       await this.postCommandResult(requestId, { ok: true, result });
     } catch (err: any) {
-      await this.postCommandResult(requestId, {
-        ok: false,
-        error: err?.message || String(err),
-      });
+      await this.postCommandResult(requestId, { ok: false, error: err?.message || String(err) });
     }
   }
 
   private async executeRelayCommand(command: string, args: any): Promise<any> {
     const service = this.app.service;
     const aiAgent = service?.aiAgent;
-    if (!service || !aiAgent) {
-      throw new Error('Mesh Editor service is not initialized.');
-    }
-
-    if (command === 'get_scene_info') {
-      return aiAgent.buildSceneSummary();
-    }
-
+    if (!service || !aiAgent) throw new Error('Mesh Editor service is not initialized.');
+    if (command === 'get_scene_info') return aiAgent.buildSceneSummary();
     if (command === 'capture_viewport_screenshot') {
       const scene = service.getScene?.();
       scene?.render();
       const dataUrl = aiAgent.captureViewportDataUrl?.();
-      if (!dataUrl) {
-        throw new Error('Failed to capture viewport screenshot.');
-      }
-      return {
-        mimeType: 'image/png',
-        dataUrl,
-      };
+      if (!dataUrl) throw new Error('Failed to capture viewport screenshot.');
+      return { mimeType: 'image/png', dataUrl };
     }
-
     if (command === 'undo') {
-      service.undo?.();
-      this.refreshEditorUI();
-      return { status: 'ok', action: 'undo' };
+      service.undo?.(); this.refreshEditorUI(); return { status: 'ok', action: 'undo' };
     }
-
     if (command === 'redo') {
-      service.redo?.();
-      this.refreshEditorUI();
-      return { status: 'ok', action: 'redo' };
+      service.redo?.(); this.refreshEditorUI(); return { status: 'ok', action: 'redo' };
     }
-
     if (command === 'execute_tool') {
       const toolName = String(args?.toolName || args?.name || '').trim();
       const toolArgs = args?.arguments ?? args?.args ?? {};
-      if (!toolName) {
-        throw new Error('Missing "toolName" for execute_tool.');
-      }
+      if (!toolName) throw new Error('Missing "toolName" for execute_tool.');
       const rawOutput = await aiAgent.executeToolCall(toolName, toolArgs);
       this.refreshEditorUI();
       return { toolName, output: rawOutput };
     }
-
-    // Direct tool execution if command matches a registered Mesh Editor tool
     if (aiAgent.toolRegistry?.has(command)) {
       const rawOutput = await aiAgent.executeToolCall(command, args);
       this.refreshEditorUI();
       return { toolName: command, output: rawOutput };
     }
-
     throw new Error(`Unknown Mesh Editor relay command: "${command}"`);
   }
 
@@ -254,9 +254,7 @@ export class MCPRelayService {
       anyApp.updateOutliner?.();
       anyApp.updatePropertiesUI?.();
       anyApp.service?.getScene?.()?.render();
-    } catch {
-      // ignore UI refresh issues
-    }
+    } catch { /* ignore UI refresh issues */ }
   }
 
   private async postCommandResult(
@@ -267,14 +265,9 @@ export class MCPRelayService {
     try {
       await fetch(`${this.bridgeBaseUrl}/api/mcp/relay/result`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          requestId,
-          ...payload,
-        }),
+        headers: this.headers({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ requestId, ...payload }),
       });
-    } catch {
-      // ignore post errors
-    }
+    } catch { /* ignore */ }
   }
 }
