@@ -1,0 +1,43 @@
+services:
+  - type: web
+    name: mesheditor-remote
+    runtime: docker
+    plan: free
+    region: frankfurt
+    repo: https://github.com/AdekunleOladepo/mesheditor.git
+    branch: remote-mcp-connection
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: ENABLE_BRIDGE
+        value: "true"
+      - key: PORT
+        value: "8080"
+      - key: LOCAL_AI_BRIDGE_PORT
+        value: "8787"
+      - key: MESHEDITOR_RELAY_TOKEN
+        sync: false
+
+  - type: web
+    name: mesheditor-mcp-adapter
+    runtime: node
+    plan: free
+    region: frankfurt
+    repo: https://github.com/AdekunleOladepo/mesheditor-mcp-adapter.git
+    branch: main
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: MESHEDITOR_URL
+        fromService:
+          type: web
+          name: mesheditor-remote
+          property: host
+      - key: MCP_TOKEN
+        generateValue: true
+      - key: MESHEDITOR_RELAY_TOKEN
+        sync: false
