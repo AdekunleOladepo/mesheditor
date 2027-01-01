@@ -42,7 +42,7 @@ async function relay(path, options = {}) {
 async function makeServer() {
   const server = new McpServer({ name: "mesheditor-remote", version: "1.0.0" });
   server.tool("mesheditor_status", "Check whether a Mesh Editor browser session is connected and list its registered tools.", {}, async () => {
-    const r = await fetch(`${MESHEDITOR_URL}/api/mcp/status`, { headers: { authorization: `Bearer ${MESHEDITOR_RELAY_TOKEN}` }, signal: AbortSignal.timeout(10000) });
+    const r = await fetch(`${MESHEDITOR_URL}/api/mcp/status`, { headers: { authorization: `Bearer ${MESHEDITOR_RELAY_TOKEN}` }, signal: AbortSignal.timeout(30000) });
     const data = await r.json();
     return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
   });
@@ -161,7 +161,13 @@ app.get("/connection-check", async (_req, res) => {
         details: data
       };
     } catch (error) {
-      return { label, ok: false, error: error?.name === "TimeoutError" ? "Timed out" : error.message };
+      return {
+        label,
+        ok: false,
+        error: error?.name === "TimeoutError" ? "Timed out" : error.message,
+        cause: error?.cause?.message || null,
+        causeCode: error?.cause?.code || null
+      };
     }
   };
   const [status, tools] = await Promise.all([
@@ -170,6 +176,7 @@ app.get("/connection-check", async (_req, res) => {
   ]);
   res.json({
     adapter: "online",
+    editorTargetHost: (() => { try { return new URL(MESHEDITOR_URL).host; } catch { return "invalid MESHEDITOR_URL"; } })(),
     groqConfigured: Boolean(process.env.GROQ_API_KEY),
     editorStatus: status,
     registeredTools: tools
