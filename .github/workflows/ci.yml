@@ -6,6 +6,7 @@ on:
       - main
       - master
       - develop
+      - remote-mcp-connection
   pull_request:
     branches:
       - main
