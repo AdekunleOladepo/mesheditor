@@ -1498,6 +1498,31 @@
                   </div>
                 </div>
               </div>
+
+              <!-- Remote MCP relay connection -->
+              <div class="settings-section">
+                <h4 class="settings-section-title"><i class="app-icon" data-lucide="radio-tower"></i> Remote MCP Connection</h4>
+                <p class="setting-desc" style="margin: 0 0 12px;">Connect this browser session to the Mesh Editor relay so ChatGPT can inspect and control the active scene. Use this editor's URL and the same relay token configured on the editor's server and MCP adapter.</p>
+                <div class="setting-item">
+                  <div class="setting-info">
+                    <label class="setting-label" for="remoteMcpUrl">Relay URL</label>
+                    <span class="setting-desc">The base URL of this Mesh Editor deployment</span>
+                  </div>
+                  <input type="url" id="remoteMcpUrl" class="tool-input" placeholder="https://your-mesheditor.onrender.com" autocomplete="url" />
+                </div>
+                <div class="setting-item">
+                  <div class="setting-info">
+                    <label class="setting-label" for="remoteMcpToken">Relay token</label>
+                    <span class="setting-desc">The MESHEDITOR_RELAY_TOKEN value. Keep it private.</span>
+                  </div>
+                  <input type="password" id="remoteMcpToken" class="tool-input" placeholder="Paste relay token" autocomplete="off" />
+                </div>
+                <div class="setting-item" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="tool-btn btn-primary" id="btnRemoteMcpConnect">Connect</button>
+                  <button type="button" class="tool-btn" id="btnRemoteMcpDisconnect">Disconnect</button>
+                  <span id="remoteMcpStatus" class="setting-desc" role="status" aria-live="polite">Not connected</span>
+                </div>
+              </div>
             </div>
           </div>
 
