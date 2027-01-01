@@ -1018,6 +1018,54 @@ export class SettingsUIService {
 
   public initSettingsUI(): void {
     const settingsModal = this.app.getElement<HTMLDialogElement>('settingsModal');
+
+    // Remote MCP connection settings
+    const remoteMcpUrl = this.app.getElement<HTMLInputElement>('remoteMcpUrl');
+    const remoteMcpToken = this.app.getElement<HTMLInputElement>('remoteMcpToken');
+    const remoteMcpStatus = this.app.getElement<HTMLElement>('remoteMcpStatus');
+    const remoteMcpConnect = this.app.getElement<HTMLButtonElement>('btnRemoteMcpConnect');
+    const remoteMcpDisconnect = this.app.getElement<HTMLButtonElement>('btnRemoteMcpDisconnect');
+    const remoteMcpKey = 'mesheditor_remote_mcp';
+    const updateRemoteMcpStatus = (message: string) => {
+      if (remoteMcpStatus) remoteMcpStatus.textContent = message;
+    };
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(remoteMcpKey) || '{}');
+      if (remoteMcpUrl) remoteMcpUrl.value = String(saved?.url || '');
+      if (remoteMcpToken) remoteMcpToken.value = String(saved?.token || '');
+      if (saved?.url && saved?.token) updateRemoteMcpStatus('Saved · connecting…');
+    } catch {
+      updateRemoteMcpStatus('Not connected');
+    }
+    remoteMcpConnect?.addEventListener('click', () => {
+      const url = String(remoteMcpUrl?.value || '').trim().replace(/\\/+$/, '');
+      const token = String(remoteMcpToken?.value || '').trim();
+      if (!url || !/^https?:\\/\\//i.test(url)) {
+        updateRemoteMcpStatus('Enter a valid http(s) URL.');
+        return;
+      }
+      if (!token) {
+        updateRemoteMcpStatus('Enter the relay token.');
+        return;
+      }
+      try {
+        window.localStorage.setItem(remoteMcpKey, JSON.stringify({ url, token }));
+        window.dispatchEvent(new CustomEvent('mesheditor:remote-mcp-config', { detail: { url, token } }));
+        updateRemoteMcpStatus('Saved · connecting…');
+      } catch {
+        updateRemoteMcpStatus('Could not save settings in this browser.');
+      }
+    });
+    remoteMcpDisconnect?.addEventListener('click', () => {
+      try { window.localStorage.removeItem(remoteMcpKey); } catch { /* ignore */ }
+      if (remoteMcpUrl) remoteMcpUrl.value = '';
+      if (remoteMcpToken) remoteMcpToken.value = '';
+      window.dispatchEvent(new CustomEvent('mesheditor:remote-mcp-config', { detail: { url: '', token: '' } }));
+      updateRemoteMcpStatus('Disconnected');
+    });
+    window.addEventListener('mesheditor:remote-mcp-status', ((event: CustomEvent<{ connected: boolean; message?: string }>) => {
+      updateRemoteMcpStatus(event.detail?.message || (event.detail?.connected ? 'Connected' : 'Not connected'));
+    }) as EventListener);
     this.app.getElement('btnSettings')?.addEventListener('click', () => this.openSettingsModal());
     this.app.getElement('btnCloseSettings')?.addEventListener('click', () => this.closeSettingsModal());
     this.app.getElement('btnSettingsDone')?.addEventListener('click', () => this.closeSettingsModal());
