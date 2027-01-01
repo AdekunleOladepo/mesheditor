@@ -331,7 +331,11 @@ export class MCPRelayService {
         const step = steps[index] || {};
         const toolName = String(step.toolName || '').trim();
         if (!toolName || !aiAgent.toolRegistry?.has(toolName)) {
-          results.push({ index, toolName: toolName || 'unknown', ok: false, error: 'Tool is not registered.' });
+          results.push({ index, toolName: toolName || 'unknown', ok: false, error: 'Tool is not registered in this editor session.' });
+          break;
+        }
+        if (typeof aiAgent.isToolEnabled === 'function' && !aiAgent.isToolEnabled(toolName)) {
+          results.push({ index, toolName, ok: false, error: 'This tool is disabled by the current AI tool settings or pipeline. Enable it in Mesh Editor AI settings and reconnect.' });
           break;
         }
         try {
@@ -354,11 +358,18 @@ export class MCPRelayService {
       const toolName = String(args?.toolName || args?.name || '').trim();
       const toolArgs = args?.arguments ?? args?.args ?? {};
       if (!toolName) throw new Error('Missing "toolName" for execute_tool.');
+      if (!aiAgent.toolRegistry?.has(toolName)) throw new Error(`Tool "${toolName}" is not registered in this editor session.`);
+      if (typeof aiAgent.isToolEnabled === 'function' && !aiAgent.isToolEnabled(toolName)) {
+        throw new Error(`Tool "${toolName}" is disabled by the current AI tool settings or pipeline. Enable it in Mesh Editor AI settings and reconnect.`);
+      }
       const rawOutput = await aiAgent.executeToolCall(toolName, toolArgs);
       this.refreshEditorUI();
       return { toolName, output: rawOutput };
     }
     if (aiAgent.toolRegistry?.has(command)) {
+      if (typeof aiAgent.isToolEnabled === 'function' && !aiAgent.isToolEnabled(command)) {
+        throw new Error(`Tool "${command}" is disabled by the current AI tool settings or pipeline. Enable it in Mesh Editor AI settings and reconnect.`);
+      }
       const rawOutput = await aiAgent.executeToolCall(command, args);
       this.refreshEditorUI();
       return { toolName: command, output: rawOutput };
