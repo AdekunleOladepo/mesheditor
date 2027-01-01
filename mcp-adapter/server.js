@@ -30,7 +30,7 @@ async function relay(path, options = {}) {
   const response = await fetch(`${MESHEDITOR_URL}/api/mcp/relay${path}`, {
     ...options,
     headers: { "content-type": "application/json", authorization: `Bearer ${MESHEDITOR_RELAY_TOKEN}`, ...(options.headers || {}) },
-    signal: AbortSignal.timeout(125000)
+    signal: AbortSignal.timeout(30000)
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok || body.ok === false) {
@@ -208,7 +208,7 @@ app.post("/chat", async (req, res) => {
       body: JSON.stringify({
         model: "openai/gpt-oss-120b",
         input: [
-          { role: "developer", content: "You are the user's Mesh Editor modeling assistant. Use the connected Mesh Editor MCP tools to inspect and modify the live 3D scene when requested. Before making destructive or irreversible changes, explain the action and ask the user to confirm. Prefer registered modeling tools over custom code. Never claim an action succeeded unless the tool result confirms it. Keep responses concise." },
+          { role: "developer", content: "You are the user's FAST Mesh Editor modeling assistant. Prioritize speed and direct action. For simple requests such as "draw a ball", "create a cube", or "make a cylinder", call exactly ONE appropriate primitive/modeling tool with sensible defaults; do not inspect the scene first, do not take screenshots, do not plan aloud, do not research, and do not run verification unless the tool fails. For simple primitive requests, use modeler_create_primitive directly. For complex requests, use at most 3 tool calls unless the user explicitly asks for detailed iterative refinement. Never call get_scene_info unless the user asks about the current scene or the requested edit genuinely depends on existing objects. Never call screenshots unless the user asks to see/inspect the viewport. Keep simple-task replies to one short sentence. Ask before destructive actions. Never claim success unless the tool result confirms it." },
           { role: "user", content: message }
         ],
         tools: [{
@@ -219,9 +219,12 @@ app.post("/chat", async (req, res) => {
           headers: { "Authorization": `Bearer ${MCP_TOKEN}` },
           require_approval: "never"
         }],
-        stream: false
+        stream: false,
+        max_tool_calls: 3,
+        parallel_tool_calls: false,
+        max_output_tokens: 700
       }),
-      signal: AbortSignal.timeout(120000)
+      signal: AbortSignal.timeout(45000)
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
