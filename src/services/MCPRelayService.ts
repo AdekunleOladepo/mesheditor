@@ -1,6 +1,6 @@
 import type { MeshEditorAppHost } from './MeshEditorAppHost';
 
-type RelayConfig = { url: string; token: string };
+type RelayConfig = { url: string; token: string; enabled?: boolean };
 
 const RELAY_CONFIG_KEY = 'mesheditor_remote_mcp';
 
@@ -20,7 +20,14 @@ export class MCPRelayService {
     this.clientId = `mesheditor-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
   }
 
-  private setConnected(value: boolean, message?: string): void {\n    this.connected = value;\n    if (typeof window !== 'undefined') {\n      window.dispatchEvent(new CustomEvent('mesheditor:remote-mcp-status', { detail: { connected: value, message } }));\n    }\n  }\n\n  public isConnected(): boolean { return this.connected; }
+  private setConnected(value: boolean, message?: string): void {
+    this.connected = value;
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('mesheditor:remote-mcp-status', { detail: { connected: value, message } }));
+    }
+  }
+
+  public isConnected(): boolean { return this.connected; }
   public getBridgeBaseUrl(): string | null { return this.bridgeBaseUrl; }
 
   public start(): void {
@@ -46,6 +53,7 @@ export class MCPRelayService {
     this.config = {
       url: String(event.detail?.url || '').trim().replace(/\/+$/, ''),
       token: String(event.detail?.token || '').trim(),
+      enabled: event.detail?.enabled !== false,
     };
     this.stopStream();
     this.reconnectDelayMs = 1000;
@@ -60,12 +68,14 @@ export class MCPRelayService {
         this.config = {
           url: String(parsed?.url || '').trim().replace(/\/+$/, ''),
           token: String(parsed?.token || '').trim(),
+          enabled: parsed?.enabled !== false,
         };
       }
     } catch { /* ignore invalid saved settings */ }
   }
 
   private getCandidateBaseUrls(): string[] {
+    if (this.config.enabled === false) return [];
     if (this.config.url) return [this.config.url];
     const urls: string[] = [];
     if (window.location?.origin && /^https?:/i.test(window.location.origin) &&
@@ -109,7 +119,7 @@ export class MCPRelayService {
   }
 
   private stopStream(): void {
-    this.connected = false;
+    this.setConnected(false, 'Disconnected');
     this.streamController?.abort();
     this.streamController = null;
     this.bridgeBaseUrl = null;
@@ -118,7 +128,8 @@ export class MCPRelayService {
   }
 
   private async tryConnect(): Promise<void> {
-    if (this.disposed || this.streamController) return;
+    if (this.disposed || this.streamController || this.config.enabled === false) return;
+    this.setConnected(false, 'Connecting…');
     const base = await this.probeBridge();
     if (!base || this.disposed) {
       this.scheduleReconnect();
@@ -156,7 +167,7 @@ export class MCPRelayService {
     } finally {
       if (this.streamController === controller) {
         this.streamController = null;
-        this.connected = false;
+        this.setConnected(false, 'Connection lost · reconnecting…');
         this.scheduleReconnect();
       }
     }
@@ -170,7 +181,7 @@ export class MCPRelayService {
       else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
     }
     if (eventName === 'connected') {
-      this.connected = true;
+      this.setConnected(true, 'Connected');
       void this.registerTools();
     } else if (eventName === 'command') {
       void this.handleCommandEvent({ data: data.join('\n') } as MessageEvent);
