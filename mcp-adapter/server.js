@@ -6,7 +6,7 @@ import { z } from "zod";
 
 const PORT = Number(process.env.PORT || 10000);
 const MESHEDITOR_URL_RAW = String(process.env.MESHEDITOR_URL || "").trim();
-const MESHEDITOR_URL = (MESHEDITOR_URL_RAW && !/^https?:\\/\\//i.test(MESHEDITOR_URL_RAW) ? `https://${MESHEDITOR_URL_RAW}` : MESHEDITOR_URL_RAW).replace(/\\/+$/, "");
+const MESHEDITOR_URL = (MESHEDITOR_URL_RAW && !MESHEDITOR_URL_RAW.startsWith("http://") && !MESHEDITOR_URL_RAW.startsWith("https://") ? `https://${MESHEDITOR_URL_RAW}` : MESHEDITOR_URL_RAW).replace(/\/+$/, "");
 const MCP_TOKEN = process.env.MCP_TOKEN || "";
 const MESHEDITOR_RELAY_TOKEN = process.env.MESHEDITOR_RELAY_TOKEN || "";
 if (!MESHEDITOR_URL || !MCP_TOKEN || !MESHEDITOR_RELAY_TOKEN) {
