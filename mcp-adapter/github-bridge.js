@@ -25,13 +25,15 @@ router.post("/execute", async (req, res) => {
   try {
     const command = String(req.body?.command || "").trim();
     const args = req.body?.args && typeof req.body.args === "object" ? req.body.args : {};
-    let payload;
-    if (command === "get_scene_info" || command === "capture_viewport_screenshot") payload = { command, args: {} };
-    else if (command === "execute_tool") { const toolName = String(args.toolName || "").trim(); if (!toolName) return res.status(400).json({ ok: false, error: "Missing args.toolName." }); payload = { command, args: { toolName, arguments: args.arguments || {} } }; }
-    else if (command === "execute_tool_batch") { if (!Array.isArray(args.steps) || args.steps.length < 1 || args.steps.length > 12) return res.status(400).json({ ok: false, error: "Batch must contain 1–12 steps." }); payload = { command, args: { steps: args.steps } }; }
+    let result;
+    if (command === "get_scene_info" || command === "capture_viewport_screenshot") result = await relay("/command", { method: "POST", body: JSON.stringify({ command, args: {} }) });
+    else if (command === "list_tools") result = await relay("/tools");
+    else if (command === "execute_tool") { const toolName = String(args.toolName || "").trim(); if (!toolName) return res.status(400).json({ ok: false, error: "Missing args.toolName." }); result = await relay("/command", { method: "POST", body: JSON.stringify({ command, args: { toolName, arguments: args.arguments || {} } }) }); }
+    else if (command === "execute_tool_batch") { if (!Array.isArray(args.steps) || args.steps.length < 1 || args.steps.length > 12) return res.status(400).json({ ok: false, error: "Batch must contain 1–12 steps." }); result = await relay("/command", { method: "POST", body: JSON.stringify({ command, args: { steps: args.steps } }), timeoutMs: 120000 }); }
     else return res.status(400).json({ ok: false, error: "Unsupported command." });
-    const result = await relay("/command", { method: "POST", body: JSON.stringify(payload), timeoutMs: 120000 });
-    res.json({ ok: true, result: result.result ?? result });
+    const value = result.result ?? result;
+    if (command === "capture_viewport_screenshot" && value?.dataUrl) return res.json({ ok: true, result: { mimeType: value.mimeType || "image/png", screenshotCaptured: true, note: "Image data omitted from GitHub comment transport." } });
+    res.json({ ok: true, result: value });
   } catch (e) { res.status(502).json({ ok: false, error: e.message || String(e) }); }
 });
 export default router;
