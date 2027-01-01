@@ -246,7 +246,7 @@ app.post("/chat", async (req, res) => {
         stream: false,
         max_tool_calls: 3,
         parallel_tool_calls: false,
-        max_output_tokens: 700
+        max_output_tokens: 2000
       }),
       signal: AbortSignal.timeout(100000)
     });
