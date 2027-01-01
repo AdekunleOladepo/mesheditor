@@ -120,3 +120,69 @@ app.delete("/mcp", async (req, res) => {
 });
 
 app.listen(PORT, "0.0.0.0", () => console.log(`Mesh Editor MCP adapter listening on ${PORT}`));
+
+
+const CHAT_HTML = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mesh Editor AI</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101318;color:#edf1f7;font:16px system-ui,sans-serif;min-height:100vh;display:flex;flex-direction:column}
+header{padding:16px;border-bottom:1px solid #303744;background:#171c24}h1{font-size:20px;margin:0 0 4px}small{color:#aab4c3}
+#log{flex:1;width:min(900px,100%);margin:auto;padding:18px;display:flex;flex-direction:column;gap:12px}
+.msg{padding:12px 14px;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45}.user{background:#25364c;align-self:flex-end;max-width:90%}.ai{background:#1c242e;align-self:stretch}
+footer{position:sticky;bottom:0;background:#171c24;border-top:1px solid #303744;padding:12px}
+form{width:min(900px,100%);margin:auto;display:flex;gap:8px}textarea{flex:1;resize:vertical;min-height:48px;max-height:160px;background:#0d1117;color:#fff;border:1px solid #465264;border-radius:10px;padding:12px;font:inherit}
+button{background:#3679d8;color:white;border:0;border-radius:10px;padding:0 18px;font-weight:600}button:disabled{opacity:.5}
+#status{width:min(900px,100%);margin:8px auto 0;color:#aab4c3;font-size:13px;padding:0 2px}
+</style></head><body>
+<header><h1>Mesh Editor AI</h1><small>Describe changes to your connected 3D scene. Keep Mesh Editor open and connected.</small></header>
+<main id="log"><div class="msg ai">Ready. I can inspect your scene, capture the viewport, and use the modeling tools registered by Mesh Editor. Tell me what you'd like to do.</div></main>
+<div id="status">Checking AI service…</div>
+<footer><form id="form"><textarea id="prompt" placeholder="e.g. Create a red sphere above the ground plane…" required></textarea><button id="send">Send</button></form></footer>
+<script>
+const log=document.getElementById('log'),form=document.getElementById('form'),promptBox=document.getElementById('prompt'),send=document.getElementById('send'),statusBox=document.getElementById('status');
+function add(text,cls){const d=document.createElement('div');d.className='msg '+cls;d.textContent=text;log.appendChild(d);d.scrollIntoView({behavior:'smooth',block:'end'});}
+fetch('/chat-status').then(r=>r.json()).then(x=>statusBox.textContent=x.ready?'AI service ready':'Add GROQ_API_KEY in Render environment variables to enable AI.').catch(()=>statusBox.textContent='Could not check service status.');
+form.addEventListener('submit',async e=>{e.preventDefault();const message=promptBox.value.trim();if(!message)return;add(message,'user');promptBox.value='';send.disabled=true;statusBox.textContent='Thinking and using Mesh Editor tools if needed…';try{const r=await fetch('/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({message})});const data=await r.json();if(!r.ok)throw new Error(data.error||'Request failed');add(data.reply||'The AI returned no text.','ai');statusBox.textContent='Ready';}catch(err){add('Error: '+err.message,'ai');statusBox.textContent='Request failed';}finally{send.disabled=false;promptBox.focus();}});
+</script></body></html>`;
+app.get("/", (_req, res) => res.type("html").send(CHAT_HTML));
+app.get("/chat-status", (_req, res) => res.json({ ready: Boolean(process.env.GROQ_API_KEY) }));
+app.post("/chat", async (req, res) => {
+  try {
+    const groqKey = process.env.GROQ_API_KEY || "";
+    if (!groqKey) return res.status(503).json({ error: "AI is not configured yet. Add GROQ_API_KEY to the adapter service environment variables in Render." });
+    const message = String(req.body?.message || "").trim();
+    if (!message || message.length > 12000) return res.status(400).json({ error: "Enter a message up to 12,000 characters." });
+    const serverUrl = `https://${req.get("host")}/mcp`;
+    const response = await fetch("https://api.groq.com/openai/v1/responses", {
+      method: "POST",
+      headers: { "authorization": `Bearer ${groqKey}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "openai/gpt-oss-120b",
+        input: [
+          { role: "developer", content: "You are the user's Mesh Editor modeling assistant. Use the connected Mesh Editor MCP tools to inspect and modify the live 3D scene when requested. Before making destructive or irreversible changes, explain the action and ask the user to confirm. Prefer registered modeling tools over custom code. Never claim an action succeeded unless the tool result confirms it. Keep responses concise." },
+          { role: "user", content: message }
+        ],
+        tools: [{
+          type: "mcp",
+          server_label: "mesheditor",
+          server_description: "Inspect and control the user's currently connected Mesh Editor 3D scene. Can read scene information, capture viewport screenshots, and execute registered modeling tools.",
+          server_url: serverUrl,
+          headers: { "Authorization": `Bearer ${MCP_TOKEN}` },
+          require_approval: "never"
+        }],
+        stream: false
+      }),
+      signal: AbortSignal.timeout(120000)
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      console.error("Groq API error:", response.status, JSON.stringify(data).slice(0, 2000));
+      return res.status(502).json({ error: data?.error?.message || `Groq API returned HTTP ${response.status}` });
+    }
+    const reply = (data.output || []).filter(x => x.type === "message").flatMap(x => x.content || []).filter(x => x.type === "output_text").map(x => x.text).join("\\n").trim();
+    return res.json({ reply: reply || "The request completed, but the model returned no text. Check the tool activity in the Groq response logs." });
+  } catch (err) {
+    console.error("Chat request failed:", err);
+    return res.status(500).json({ error: err?.name === "TimeoutError" ? "The request timed out. Check that Mesh Editor is connected and try again." : "The AI request failed. Check the adapter logs." });
+  }
+});
