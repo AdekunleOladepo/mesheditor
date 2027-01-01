@@ -34,6 +34,11 @@ export class MCPRelayService {
     if (this.disposed || typeof window === 'undefined') return;
     this.readConfig();
     window.addEventListener('mesheditor:remote-mcp-config', this.onConfigChanged as EventListener);
+    // Mobile browsers often suspend long-lived SSE streams while backgrounded.
+    // Re-probe automatically when the tab becomes active or network returns.
+    window.addEventListener('online', this.onBrowserWake);
+    window.addEventListener('pageshow', this.onBrowserWake);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
     void this.tryConnect();
   }
 
@@ -42,12 +47,32 @@ export class MCPRelayService {
     this.connected = false;
     if (typeof window !== 'undefined') {
       window.removeEventListener('mesheditor:remote-mcp-config', this.onConfigChanged as EventListener);
+      window.removeEventListener('online', this.onBrowserWake);
+      window.removeEventListener('pageshow', this.onBrowserWake);
+      document.removeEventListener('visibilitychange', this.onVisibilityChange);
     }
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
     this.streamController?.abort();
     this.streamController = null;
   }
+
+  private onBrowserWake = (): void => {
+    if (this.disposed || this.config.enabled === false) return;
+    if (this.connected && this.streamController && !this.streamController.signal.aborted) return;
+    this.reconnectDelayMs = 1000;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    this.streamController?.abort();
+    this.streamController = null;
+    void this.tryConnect();
+  };
+
+  private onVisibilityChange = (): void => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      this.onBrowserWake();
+    }
+  };
 
   private onConfigChanged = (event: CustomEvent<RelayConfig>): void => {
     this.config = {
