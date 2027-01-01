@@ -2237,15 +2237,15 @@
               <!-- Remote MCP Connection -->
               <div class="settings-section">
                 <h4 class="settings-section-title"><i class="app-icon" data-lucide="plug"></i> Remote MCP Connection</h4>
-                <div class="ai-slider-subtext">Connect this editor session to your hosted MCP adapter so an AI client can inspect and control the open scene.</div>
+                <div class="ai-slider-subtext">Connect this editor session to the hosted Mesh Editor relay so an AI client can inspect and control the open scene.</div>
                 <div class="settings-ai-grid" style="margin-top: 10px;">
                   <input type="url" id="remoteMcpUrl" class="ai-input" placeholder="https://your-mesheditor-service.onrender.com" aria-label="Remote MCP bridge URL" autocapitalize="none" spellcheck="false" />
                   <input type="password" id="remoteMcpToken" class="ai-input" placeholder="Relay token" aria-label="Remote MCP relay token" autocomplete="new-password" />
                 </div>
-                <div class="ai-input-row" style="gap: 8px; margin-top: 8px; align-items: center;">
+                <div class="ai-input-row" style="gap: 8px; margin-top: 8px; align-items: stretch; flex-wrap: wrap;">
                   <button type="button" class="tool-btn tool-btn-primary" id="btnRemoteMcpConnect">Save &amp; Connect</button>
                   <button type="button" class="tool-btn" id="btnRemoteMcpDisconnect">Disconnect</button>
-                  <span id="remoteMcpStatus" class="ai-slider-subtext" role="status" aria-live="polite">Not connected</span>
+                  <span id="remoteMcpStatus" class="ai-slider-subtext" role="status" aria-live="polite" style="display: block; flex: 1 1 100%; min-width: 0; white-space: normal;">Not connected</span>
                 </div>
                 <div class="ai-slider-subtext" style="margin-top: 6px;">The relay token is stored in this browser's local storage. Anyone with access to this browser profile may be able to retrieve it.</div>
               </div>
