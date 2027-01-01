@@ -230,9 +230,41 @@ export class MCPRelayService {
     const aiAgent = service?.aiAgent;
     if (!service || !aiAgent) throw new Error('Mesh Editor service is not initialized.');
     if (command === 'get_scene_info') {
-      // Remote inspection should be lightweight: skip the optional Z-fighting
-      // analysis, which can be expensive on dense scenes.
-      return aiAgent.buildSceneSummary({ skipZFighting: true });
+      // Keep remote inspection predictable and cheap. The full AI scene summary
+      // performs geometry diagnostics and can stall on large scenes; remote
+      // callers only need a compact inventory to understand the current scene.
+      const scene = service.getScene?.() || service.scene;
+      const meshes = (scene?.meshes || [])
+        .filter((mesh: any) => mesh && !mesh.isDisposed?.() && !service.isEditorHelper?.(mesh))
+        .slice(0, 80)
+        .map((mesh: any) => {
+          let vertices = 0;
+          let triangles = 0;
+          try {
+            vertices = mesh.getTotalVertices?.() || 0;
+            triangles = Math.floor((mesh.getTotalIndices?.() || 0) / 3);
+          } catch { /* skip unavailable geometry stats */ }
+          return {
+            name: mesh.name || mesh.id || 'Unnamed mesh',
+            type: mesh.getClassName?.() || 'Mesh',
+            position: {
+              x: Number(mesh.position?.x?.toFixed?.(3) ?? 0),
+              y: Number(mesh.position?.y?.toFixed?.(3) ?? 0),
+              z: Number(mesh.position?.z?.toFixed?.(3) ?? 0),
+            },
+            vertices,
+            triangles,
+            material: mesh.material?.name || null,
+          };
+        });
+      return {
+        summaryMode: 'fast',
+        totalMeshes: meshes.length,
+        truncated: (scene?.meshes || []).filter((mesh: any) => mesh && !mesh.isDisposed?.() && !service.isEditorHelper?.(mesh)).length > meshes.length,
+        selectedMesh: null,
+        meshes,
+        note: 'Fast inventory only; expensive topology and Z-fighting diagnostics were intentionally skipped.',
+      };
     }
     if (command === 'capture_viewport_screenshot') {
       const scene = service.getScene?.();
