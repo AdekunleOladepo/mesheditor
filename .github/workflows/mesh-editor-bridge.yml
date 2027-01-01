@@ -1,0 +1,35 @@
+name: Mesh Editor Chat Bridge
+on:
+  issue_comment:
+    types: [created]
+permissions:
+  issues: write
+jobs:
+  mesh-command:
+    if: github.event.issue.pull_request == null && github.event.comment.user.login == github.repository_owner && startsWith(github.event.comment.body, '/mesh ')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate and execute structured command
+        env:
+          BRIDGE_URL: ${{ secrets.MESH_BRIDGE_URL }}
+          BRIDGE_TOKEN: ${{ secrets.MESH_BRIDGE_TOKEN }}
+          COMMAND_TEXT: ${{ github.event.comment.body }}
+        run: |
+          set -euo pipefail
+          if [ -z "$BRIDGE_URL" ] || [ -z "$BRIDGE_TOKEN" ]; then echo '{"ok":false,"error":"GitHub Actions secrets MESH_BRIDGE_URL and MESH_BRIDGE_TOKEN are not configured."}' > result.json; exit 0; fi
+          PAYLOAD="${COMMAND_TEXT#/mesh }"
+          if ! printf "%s" "$PAYLOAD" | jq -e 'type == "object" and (.command | type == "string")' > request.json; then
+            echo '{"ok":false,"error":"Use /mesh followed by a JSON object with a command field."}' > result.json
+            exit 0
+          fi
+          if ! curl -fsS --max-time 150 -X POST "${BRIDGE_URL%/}/bridge/execute" -H "Authorization: Bearer $BRIDGE_TOKEN" -H "Content-Type: application/json" --data-binary @request.json -o result.json; then
+            echo '{"ok":false,"error":"Could not reach the Mesh Editor bridge. Check Render service status and GitHub secrets."}' > result.json
+          fi
+      - name: Post result to issue
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require("fs");
+            const result = fs.existsSync("result.json") ? fs.readFileSync("result.json", "utf8") : JSON.stringify({ok:false,error:"Workflow did not produce a result."});
+            await github.rest.issues.createComment({ owner: context.repo.owner, repo: context.repo.repo, issue_number: context.issue.number, body: "Mesh Editor result:\n\n```json\n" + result.slice(0, 60000) + "\n```" });
