@@ -72,20 +72,24 @@ async function makeServer() {
     }) });
     return { content: [{ type: "text", text: JSON.stringify(r?.result?.output ?? r.result, null, 2) }] };
   });
-  server.tool("mesheditor_build_scene", "Create a group of objects in one sequential batch. Each step has toolName and argumentsJson, a valid JSON object string. Stops at the first failed step and reports completed steps.", {
-    steps: z.array(z.object({
-      toolName: z.string().min(1),
-      argumentsJson: z.string().min(2)
-    })).min(1).max(12)
-  }, async ({ steps }) => {
+  server.tool("mesheditor_build_scene", "Create a group of objects in one sequential batch. Supply planJson as a JSON string containing an array of steps. Each step must have toolName and arguments, for example [{\"toolName\":\"modeler_create_primitive\",\"arguments\":{\"type\":\"sphere\",\"name\":\"Snowman_Body\",\"options\":{\"diameter\":1},\"position\":{\"x\":0,\"y\":0.5,\"z\":0},\"color\":\"#ffffff\"}}]. Stops at the first failed step.", {
+    planJson: z.string().min(2)
+  }, async ({ planJson }) => {
+    let steps;
+    try { steps = JSON.parse(planJson); }
+    catch { throw new Error("planJson must contain valid JSON."); }
+    if (!Array.isArray(steps) || steps.length < 1 || steps.length > 12) {
+      throw new Error("planJson must contain between 1 and 12 modelling steps.");
+    }
     const parsedSteps = steps.map((step, index) => {
-      let args;
-      try { args = JSON.parse(step.argumentsJson); }
-      catch { throw new Error("Step " + (index + 1) + " argumentsJson is not valid JSON."); }
-      if (!args || typeof args !== "object" || Array.isArray(args)) {
-        throw new Error("Step " + (index + 1) + " argumentsJson must be a JSON object.");
+      if (!step || typeof step !== "object" || Array.isArray(step) || typeof step.toolName !== "string" || !step.toolName.trim()) {
+        throw new Error("Step " + (index + 1) + " needs a valid toolName.");
       }
-      return { toolName: step.toolName, arguments: args };
+      const args = step.arguments === undefined ? {} : step.arguments;
+      if (!args || typeof args !== "object" || Array.isArray(args)) {
+        throw new Error("Step " + (index + 1) + " arguments must be a JSON object.");
+      }
+      return { toolName: step.toolName.trim(), arguments: args };
     });
     const r = await relay("/command", { method: "POST", body: JSON.stringify({
       command: "execute_tool_batch", args: { steps: parsedSteps }
@@ -228,7 +232,7 @@ app.post("/chat", async (req, res) => {
       body: JSON.stringify({
         model: "openai/gpt-oss-120b",
         input: [
-          { role: "developer", content: `You are the user's FAST Mesh Editor modeling assistant. Prioritize speed and direct action. For simple requests such as "draw a ball", "create a cube", or "make a cylinder", call exactly ONE appropriate primitive/modeling tool with sensible defaults; do not inspect the scene first, do not take screenshots, do not plan aloud, do not research, and do not run verification unless the tool fails. For simple primitive requests, use modeler_create_primitive directly. For multi-part objects or assemblies (for example a snowman, robot, house, or furniture), plan the parts briefly and call mesheditor_build_scene ONCE with sequential steps; each step must contain toolName and argumentsJson, where argumentsJson is a compact valid JSON object string containing the primitive name, position, size and color; use modeler_create_primitive for each part and keep total steps at 12 or fewer. Do not call scene inspection first. Do not split a batch across separate tool calls. For complex requests, use at most 3 tool calls unless the user explicitly asks for detailed iterative refinement. Never call get_scene_info unless the user asks about the current scene or the requested edit genuinely depends on existing objects. Never call screenshots unless the user asks to see/inspect the viewport. Keep simple-task replies to one short sentence. Ask before destructive actions. Never claim success unless the tool result confirms it.` },
+          { role: "developer", content: `You are the user's FAST Mesh Editor modeling assistant. Prioritize speed and direct action. For simple requests such as "draw a ball", "create a cube", or "make a cylinder", call exactly ONE appropriate primitive/modeling tool with sensible defaults; do not inspect the scene first, do not take screenshots, do not plan aloud, do not research, and do not run verification unless the tool fails. For simple primitive requests, use modeler_create_primitive directly. For multi-part objects or assemblies (for example a snowman, robot, house, or furniture), plan the parts briefly and call mesheditor_build_scene ONCE with sequential steps; provide planJson as one compact JSON string containing an array of steps; each step has toolName and arguments with the primitive type, name, options, position and color; use modeler_create_primitive for each part and keep total steps at 12 or fewer. Do not call scene inspection first. Do not split a batch across separate tool calls. For complex requests, use at most 3 tool calls unless the user explicitly asks for detailed iterative refinement. Never call get_scene_info unless the user asks about the current scene or the requested edit genuinely depends on existing objects. Never call screenshots unless the user asks to see/inspect the viewport. Keep simple-task replies to one short sentence. Ask before destructive actions. Never claim success unless the tool result confirms it.` },
           { role: "user", content: message }
         ],
         tools: [{
