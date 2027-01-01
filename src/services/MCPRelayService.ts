@@ -13,6 +13,8 @@ export class MCPRelayService {
   private streamController: AbortController | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectDelayMs = 4000;
+  private lastStreamActivityAt = 0;
+  private streamWatchdogTimer: ReturnType<typeof setInterval> | null = null;
   private config: RelayConfig = { url: '', token: '' };
 
   constructor(app: MeshEditorAppHost) {
@@ -39,6 +41,7 @@ export class MCPRelayService {
     window.addEventListener('online', this.onBrowserWake);
     window.addEventListener('pageshow', this.onBrowserWake);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
+    this.streamWatchdogTimer = setInterval(() => this.checkStreamHealth(), 20000);
     void this.tryConnect();
   }
 
@@ -53,13 +56,16 @@ export class MCPRelayService {
     }
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
+    if (this.streamWatchdogTimer) clearInterval(this.streamWatchdogTimer);
+    this.streamWatchdogTimer = null;
     this.streamController?.abort();
     this.streamController = null;
   }
 
   private onBrowserWake = (): void => {
     if (this.disposed || this.config.enabled === false) return;
-    if (this.connected && this.streamController && !this.streamController.signal.aborted) return;
+    const streamFresh = this.lastStreamActivityAt > 0 && Date.now() - this.lastStreamActivityAt < 65000;
+    if (this.connected && this.streamController && !this.streamController.signal.aborted && streamFresh) return;
     this.reconnectDelayMs = 1000;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
@@ -67,6 +73,15 @@ export class MCPRelayService {
     this.streamController = null;
     void this.tryConnect();
   };
+
+  private checkStreamHealth(): void {
+    if (this.disposed || this.config.enabled === false || typeof document === 'undefined') return;
+    if (document.visibilityState !== 'visible' || !this.streamController) return;
+    if (this.lastStreamActivityAt > 0 && Date.now() - this.lastStreamActivityAt > 65000) {
+      this.setConnected(false, 'Connection stalled · reconnecting…');
+      this.streamController.abort();
+    }
+  }
 
   private onVisibilityChange = (): void => {
     if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
@@ -147,6 +162,7 @@ export class MCPRelayService {
     this.setConnected(false, 'Disconnected');
     this.streamController?.abort();
     this.streamController = null;
+    this.lastStreamActivityAt = 0;
     this.bridgeBaseUrl = null;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
@@ -172,6 +188,7 @@ export class MCPRelayService {
       if (!response.ok || !response.body) {
         throw new Error(`Relay stream failed (${response.status}).`);
       }
+      this.lastStreamActivityAt = Date.now();
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
