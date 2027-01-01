@@ -57,9 +57,14 @@ async function makeServer() {
     if (!match) throw new Error("Editor did not return a PNG screenshot.");
     return { content: [{ type: "image", data: match[1], mimeType: "image/png" }] };
   });
-  server.tool("mesheditor_list_tools", "List the modeling tools registered by the connected Mesh Editor session.", {}, async () => {
+  server.tool("mesheditor_list_tools", "List available Mesh Editor modeling tools. Returns a compact catalogue of tool names and short descriptions; use mesheditor_call_tool with a suitable tool name and arguments to execute one.", {}, async () => {
     const r = await relay("/tools");
-    return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+    const raw = Array.isArray(r?.tools) ? r.tools : Array.isArray(r?.result?.tools) ? r.result.tools : [];
+    const compact = raw.slice(0, 100).map((tool) => ({
+      name: String(tool.name || ""),
+      description: String(tool.description || "").slice(0, 180)
+    })).filter((tool) => tool.name);
+    return { content: [{ type: "text", text: JSON.stringify({ count: raw.length, tools: compact }, null, 2) }] };
   });
   server.tool("mesheditor_call_tool", "Execute a registered Mesh Editor modeling tool. Use the exact toolName and its schema from mesheditor_list_tools.", {
     toolName: z.string().min(1),
