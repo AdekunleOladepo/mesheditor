@@ -582,6 +582,18 @@ async function handleMcpHttpRequest(req, res, urlPath, parsedUrl, readBodyFn, op
     return false;
   }
 
+  // Protect remote MCP bridge routes when a relay token is configured.
+  // Local development remains compatible when no token is set.
+  const relayToken = String((options.env || process.env).MESHEDITOR_RELAY_TOKEN || '');
+  if (relayToken) {
+    const authorization = String(req.headers?.authorization || '');
+    if (authorization !== `Bearer ${relayToken}`) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'Unauthorized' }));
+      return true;
+    }
+  }
+
   const { babylonManager, relayHub } =
     options.state || getSharedMcpBridgeState({ env: options.env || process.env });
 
