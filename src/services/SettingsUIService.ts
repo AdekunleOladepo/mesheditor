@@ -1049,8 +1049,8 @@ export class SettingsUIService {
         return;
       }
       try {
-        window.localStorage.setItem(remoteMcpKey, JSON.stringify({ url, token }));
-        window.dispatchEvent(new CustomEvent('mesheditor:remote-mcp-config', { detail: { url, token } }));
+        window.localStorage.setItem(remoteMcpKey, JSON.stringify({ url, token, enabled: true }));
+        window.dispatchEvent(new CustomEvent('mesheditor:remote-mcp-config', { detail: { url, token, enabled: true } }));
         updateRemoteMcpStatus('Saved · connecting…');
       } catch {
         updateRemoteMcpStatus('Could not save settings in this browser.');
@@ -1060,7 +1060,7 @@ export class SettingsUIService {
       try { window.localStorage.removeItem(remoteMcpKey); } catch { /* ignore */ }
       if (remoteMcpUrl) remoteMcpUrl.value = '';
       if (remoteMcpToken) remoteMcpToken.value = '';
-      window.dispatchEvent(new CustomEvent('mesheditor:remote-mcp-config', { detail: { url: '', token: '' } }));
+      window.dispatchEvent(new CustomEvent('mesheditor:remote-mcp-config', { detail: { url: '', token: '', enabled: false } }));
       updateRemoteMcpStatus('Disconnected');
     });
     window.addEventListener('mesheditor:remote-mcp-status', ((event: CustomEvent<{ connected: boolean; message?: string }>) => {
