@@ -20,7 +20,7 @@ export class MCPRelayService {
     this.clientId = `mesheditor-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
   }
 
-  public isConnected(): boolean { return this.connected; }
+  private setConnected(value: boolean, message?: string): void {\n    this.connected = value;\n    if (typeof window !== 'undefined') {\n      window.dispatchEvent(new CustomEvent('mesheditor:remote-mcp-status', { detail: { connected: value, message } }));\n    }\n  }\n\n  public isConnected(): boolean { return this.connected; }
   public getBridgeBaseUrl(): string | null { return this.bridgeBaseUrl; }
 
   public start(): void {
