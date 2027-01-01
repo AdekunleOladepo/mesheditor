@@ -279,6 +279,35 @@ export class MCPRelayService {
     if (command === 'redo') {
       service.redo?.(); this.refreshEditorUI(); return { status: 'ok', action: 'redo' };
     }
+    if (command === 'execute_tool_batch') {
+      const steps = Array.isArray(args?.steps) ? args.steps : [];
+      if (steps.length < 1 || steps.length > 12) {
+        throw new Error('A modelling batch must contain between 1 and 12 steps.');
+      }
+      const results: Array<{ index: number; toolName: string; ok: boolean; output?: any; error?: string }> = [];
+      for (let index = 0; index < steps.length; index += 1) {
+        const step = steps[index] || {};
+        const toolName = String(step.toolName || '').trim();
+        if (!toolName || !aiAgent.toolRegistry?.has(toolName)) {
+          results.push({ index, toolName: toolName || 'unknown', ok: false, error: 'Tool is not registered.' });
+          break;
+        }
+        try {
+          const output = await aiAgent.executeToolCall(toolName, step.arguments || {});
+          results.push({ index, toolName, ok: true, output });
+        } catch (err: any) {
+          results.push({ index, toolName, ok: false, error: err?.message || String(err) });
+          break;
+        }
+      }
+      this.refreshEditorUI();
+      return {
+        status: results.every((item) => item.ok) ? 'ok' : 'partial',
+        completed: results.filter((item) => item.ok).length,
+        requested: steps.length,
+        results,
+      };
+    }
     if (command === 'execute_tool') {
       const toolName = String(args?.toolName || args?.name || '').trim();
       const toolArgs = args?.arguments ?? args?.args ?? {};
