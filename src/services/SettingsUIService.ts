@@ -1038,9 +1038,9 @@ export class SettingsUIService {
       updateRemoteMcpStatus('Not connected');
     }
     remoteMcpConnect?.addEventListener('click', () => {
-      const url = String(remoteMcpUrl?.value || '').trim().replace(/\\/+$/, '');
+      const url = String(remoteMcpUrl?.value || '').trim().replace(/\/+$/, '');
       const token = String(remoteMcpToken?.value || '').trim();
-      if (!url || !/^https?:\\/\\//i.test(url)) {
+      if (!url || !/^https?:\/\//i.test(url)) {
         updateRemoteMcpStatus('Enter a valid http(s) URL.');
         return;
       }
