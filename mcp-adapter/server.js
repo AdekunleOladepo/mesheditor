@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
+import githubBridge from "./github-bridge.js";
 
 const PORT = Number(process.env.PORT || 10000);
 const MESHEDITOR_URL_RAW = String(process.env.MESHEDITOR_URL || "").trim();
@@ -15,6 +16,7 @@ if (!MESHEDITOR_URL || !MCP_TOKEN || !MESHEDITOR_RELAY_TOKEN) {
 }
 const app = express();
 app.use(express.json({ limit: "1mb" }));
+app.use("/bridge", githubBridge);
 
 function authorized(req) {
   const header = req.headers.authorization || "";
