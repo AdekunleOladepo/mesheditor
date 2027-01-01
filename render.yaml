@@ -42,4 +42,4 @@ services:
         fromService:
           type: web
           name: mesheditor-remote
-          envVar: MESHEDITOR_RELAY_TOKEN
+          envVarKey: MESHEDITOR_RELAY_TOKEN
