@@ -30,7 +30,7 @@ async function relay(path, options = {}) {
   const response = await fetch(`${MESHEDITOR_URL}/api/mcp/relay${path}`, {
     ...options,
     headers: { "content-type": "application/json", authorization: `Bearer ${MESHEDITOR_RELAY_TOKEN}`, ...(options.headers || {}) },
-    signal: AbortSignal.timeout(30000)
+    signal: AbortSignal.timeout(options.timeoutMs || 30000)
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok || body.ok === false) {
@@ -71,6 +71,17 @@ async function makeServer() {
       command: "execute_tool", args: { toolName, arguments: args }
     }) });
     return { content: [{ type: "text", text: JSON.stringify(r?.result?.output ?? r.result, null, 2) }] };
+  });
+  server.tool("mesheditor_build_scene", "Create a group of objects in one sequential batch. Use registered Mesh Editor tool names and provide arguments for each step. Stops at the first failed step and reports completed steps.", {
+    steps: z.array(z.object({
+      toolName: z.string().min(1),
+      arguments: z.record(z.string(), z.unknown()).optional()
+    })).min(1).max(12)
+  }, async ({ steps }) => {
+    const r = await relay("/command", { method: "POST", body: JSON.stringify({
+      command: "execute_tool_batch", args: { steps }
+    }), timeoutMs: 90000 });
+    return { content: [{ type: "text", text: JSON.stringify(r?.result ?? r, null, 2) }] };
   });
   server.tool("mesheditor_execute_babylon_code", "Execute custom Babylon.js code in the connected Mesh Editor viewport. Only use code needed for the user's requested modeling task.", {
     code: z.string().min(1)
@@ -208,7 +219,7 @@ app.post("/chat", async (req, res) => {
       body: JSON.stringify({
         model: "openai/gpt-oss-120b",
         input: [
-          { role: "developer", content: `You are the user's FAST Mesh Editor modeling assistant. Prioritize speed and direct action. For simple requests such as "draw a ball", "create a cube", or "make a cylinder", call exactly ONE appropriate primitive/modeling tool with sensible defaults; do not inspect the scene first, do not take screenshots, do not plan aloud, do not research, and do not run verification unless the tool fails. For simple primitive requests, use modeler_create_primitive directly. For complex requests, use at most 3 tool calls unless the user explicitly asks for detailed iterative refinement. Never call get_scene_info unless the user asks about the current scene or the requested edit genuinely depends on existing objects. Never call screenshots unless the user asks to see/inspect the viewport. Keep simple-task replies to one short sentence. Ask before destructive actions. Never claim success unless the tool result confirms it.` },
+          { role: "developer", content: `You are the user's FAST Mesh Editor modeling assistant. Prioritize speed and direct action. For simple requests such as "draw a ball", "create a cube", or "make a cylinder", call exactly ONE appropriate primitive/modeling tool with sensible defaults; do not inspect the scene first, do not take screenshots, do not plan aloud, do not research, and do not run verification unless the tool fails. For simple primitive requests, use modeler_create_primitive directly. For multi-part objects or assemblies (for example a snowman, robot, house, or furniture), plan the parts briefly and call mesheditor_build_scene ONCE with sequential steps; use modeler_create_primitive for each part, set each part's name, position, size and color, and keep total steps at 12 or fewer. Do not call scene inspection first. Do not split a batch across separate tool calls. For complex requests, use at most 3 tool calls unless the user explicitly asks for detailed iterative refinement. Never call get_scene_info unless the user asks about the current scene or the requested edit genuinely depends on existing objects. Never call screenshots unless the user asks to see/inspect the viewport. Keep simple-task replies to one short sentence. Ask before destructive actions. Never claim success unless the tool result confirms it.` },
           { role: "user", content: message }
         ],
         tools: [{
@@ -224,7 +235,7 @@ app.post("/chat", async (req, res) => {
         parallel_tool_calls: false,
         max_output_tokens: 700
       }),
-      signal: AbortSignal.timeout(45000)
+      signal: AbortSignal.timeout(100000)
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
