@@ -146,6 +146,35 @@ form.addEventListener('submit',async e=>{e.preventDefault();const message=prompt
 </script></body></html>`;
 app.get("/", (_req, res) => res.type("html").send(CHAT_HTML));
 app.get("/chat-status", (_req, res) => res.json({ ready: Boolean(process.env.GROQ_API_KEY) }));
+app.get("/connection-check", async (_req, res) => {
+  const check = async (label, url) => {
+    try {
+      const response = await fetch(url, {
+        headers: { authorization: `Bearer ${MESHEDITOR_RELAY_TOKEN}` },
+        signal: AbortSignal.timeout(10000)
+      });
+      const data = await response.json().catch(() => ({}));
+      return {
+        label,
+        httpStatus: response.status,
+        ok: response.ok && data.ok !== false,
+        details: data
+      };
+    } catch (error) {
+      return { label, ok: false, error: error?.name === "TimeoutError" ? "Timed out" : error.message };
+    }
+  };
+  const [status, tools] = await Promise.all([
+    check("editor_status", `${MESHEDITOR_URL}/api/mcp/status`),
+    check("registered_tools", `${MESHEDITOR_URL}/api/mcp/relay/tools`)
+  ]);
+  res.json({
+    adapter: "online",
+    groqConfigured: Boolean(process.env.GROQ_API_KEY),
+    editorStatus: status,
+    registeredTools: tools
+  });
+});
 app.post("/chat", async (req, res) => {
   try {
     const groqKey = process.env.GROQ_API_KEY || "";
