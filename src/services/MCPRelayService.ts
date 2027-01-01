@@ -229,7 +229,11 @@ export class MCPRelayService {
     const service = this.app.service;
     const aiAgent = service?.aiAgent;
     if (!service || !aiAgent) throw new Error('Mesh Editor service is not initialized.');
-    if (command === 'get_scene_info') return aiAgent.buildSceneSummary();
+    if (command === 'get_scene_info') {
+      // Remote inspection should be lightweight: skip the optional Z-fighting
+      // analysis, which can be expensive on dense scenes.
+      return aiAgent.buildSceneSummary({ skipZFighting: true });
+    }
     if (command === 'capture_viewport_screenshot') {
       const scene = service.getScene?.();
       scene?.render();
