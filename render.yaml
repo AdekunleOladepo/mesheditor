@@ -18,7 +18,10 @@ services:
       - key: LOCAL_AI_BRIDGE_PORT
         value: "8787"
       - key: MESHEDITOR_RELAY_TOKEN
-        sync: false
+        fromService:
+          type: web
+          name: mesheditor-remote-k5l9
+          envVar: MESHEDITOR_RELAY_TOKEN
 
   - type: web
     name: mesheditor-mcp-adapter
